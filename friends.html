@@ -60,12 +60,14 @@ header-mask: 0.3
   position: relative;
   width: 72px;
   height: 72px;
+  flex-shrink: 0;
   border-radius: 50%;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 133, 161, 0.12);
+  background: #fff;
+  border: 1px solid #e5e7eb;
   margin-bottom: 12px;
 }
 
@@ -79,10 +81,13 @@ header-mask: 0.3
 
 .friend-avatar img {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
+  display: block;
   border-radius: 50%;
 }
 
@@ -123,7 +128,7 @@ header-mask: 0.3
     border-color: #00d4ff;
     box-shadow: 0 6px 18px rgba(0, 212, 255, 0.2);
   }
-  .friend-avatar { background: rgba(0, 212, 255, 0.14); }
+  .friend-avatar { background: #252d3d; border-color: #3a4357; }
   .friend-initial { color: #00d4ff; }
   .friend-name { color: #f1f5f9; }
   .friend-card:hover .friend-name { color: #00d4ff; }
