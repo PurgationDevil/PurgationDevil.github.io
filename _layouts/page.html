@@ -5,28 +5,18 @@ layout: default
 <!-- Page Header -->
 {% include intro-header.html type='page' %}
 
+{% assign show_sidebar = false %}
+{% if site.sidebar %}
+  {% if page.url == "/" or page.url contains "/page/" %}
+    {% assign show_sidebar = true %}
+  {% endif %}
+{% endif %}
+
 <!-- Main Content -->
 <div class="container">
   <div class="row">
-    {% if site.sidebar == false %}
-    <!-- NO SIDEBAR -->
-    <!-- PostList Container -->
-    <div class="col-lg-8 col-lg-offset-2 col-md-10 col-md-offset-1
-      postlist-container">
-      {{ content }}
-    </div>
-    <!-- Sidebar Container -->
-    <div class="col-lg-8 col-lg-offset-2 col-md-10 col-md-offset-1
-      sidebar-container">
-      <!-- Featured Tags -->
-      {% include featured-tags.html %}
-
-      <!-- Friends Blog -->
-      {% include friends.html %}
-    </div>
-    {% else %}
-
-    <!-- USE SIDEBAR -->
+    {% if show_sidebar %}
+    <!-- USE SIDEBAR（仅首页） -->
     <!-- PostList Container -->
     <div class="col-lg-8 col-lg-offset-1 col-md-8 col-md-offset-1 col-sm-12
       col-xs-12 postlist-container">
@@ -48,8 +38,12 @@ layout: default
 
       <!-- Friends Blog -->
       {% include friends.html %}
-
-      <!-- Ads (removed: AdSense 恶意广告风险) -->
+    </div>
+    {% else %}
+    <!-- NO SIDEBAR（内容居中） -->
+    <div class="col-lg-8 col-lg-offset-2 col-md-10 col-md-offset-1
+      postlist-container">
+      {{ content }}
     </div>
     {% endif %}
   </div>
