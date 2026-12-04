@@ -94,9 +94,11 @@ announcement:
     - "提升英语 (_　_)。゜zｚＺ"
 
 # Friends
+# title: 朋友名字（卡片主标题）
+# desc:  我给的备注（名字下方淡色小字）
+# avatar: 头像图片地址，留空则用名字首字母占位
 friends:
-  [
-  { title: "wnahom 的博客（算法）", href: "https://wnahom.github.io/" },
-  { title: "daifresne 的博客（硬件）", href: "https://daifresne.github.io/" },
-  { title: "阿兰·亚瑟 的博客（内网）", href: "https://arthurblog.pages.dev/" }
-  ]
+  - title: "wnahom"
+    href: "https://wnahom.github.io/"
+    avatar: "https://github.com/wnahom.png"
+    desc: "算法"

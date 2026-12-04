@@ -1,0 +1,141 @@
+---
+layout: page
+title: "友链"
+description: "「一路上遇到的朋友」"
+header-img: "img/bg-little-universe.jpg"
+header-mask: 0.3
+---
+
+<div class="post-container">
+  {% if site.friends and site.friends.size > 0 %}
+  <div class="friends-grid">
+    {% for friend in site.friends %}
+    <a class="friend-card" href="{{ friend.href }}" target="_blank" rel="noopener">
+      <span class="friend-avatar">
+        <span class="friend-initial">{{ friend.title | slice: 0, 1 | upcase }}</span>
+        {% if friend.avatar %}
+        <img src="{{ friend.avatar }}" alt="{{ friend.title }}" loading="lazy"
+             onerror="this.remove();">
+        {% endif %}
+      </span>
+      <span class="friend-name">{{ friend.title }}</span>
+      {% if friend.desc %}<span class="friend-desc">{{ friend.desc }}</span>{% endif %}
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="friends-empty">还没有添加友链。</p>
+  {% endif %}
+</div>
+
+<style>
+.friends-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 18px;
+  margin: 10px 0 30px 0;
+}
+
+.friend-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 16px 20px 16px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  text-decoration: none;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.friend-card:hover {
+  transform: translateY(-3px);
+  border-color: #0085a1;
+  box-shadow: 0 6px 18px rgba(0, 133, 161, 0.16);
+  text-decoration: none;
+}
+
+/* 头像：圆形，图片加载失败时露出首字母 */
+.friend-avatar {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 133, 161, 0.12);
+  margin-bottom: 12px;
+}
+
+.friend-initial {
+  font-size: 28px;
+  font-weight: 700;
+  color: #0085a1;
+  line-height: 1;
+  user-select: none;
+}
+
+.friend-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+/* 名字 */
+.friend-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+  line-height: 1.4;
+  text-align: center;
+  transition: color 0.15s ease;
+}
+
+.friend-card:hover .friend-name { color: #0085a1; }
+
+/* 备注：比名字更淡 */
+.friend-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #9ca3af;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.friends-empty {
+  color: #9ca3af;
+  font-size: 14px;
+  text-align: center;
+  padding: 40px 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .friend-card {
+    background: #1a1f2e;
+    border-color: #3a4357;
+  }
+  .friend-card:hover {
+    border-color: #00d4ff;
+    box-shadow: 0 6px 18px rgba(0, 212, 255, 0.2);
+  }
+  .friend-avatar { background: rgba(0, 212, 255, 0.14); }
+  .friend-initial { color: #00d4ff; }
+  .friend-name { color: #f1f5f9; }
+  .friend-card:hover .friend-name { color: #00d4ff; }
+  .friend-desc { color: #94a3b8; }
+}
+
+@media (max-width: 520px) {
+  .friends-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 12px;
+  }
+  .friend-avatar { width: 60px; height: 60px; }
+  .friend-initial { font-size: 24px; }
+}
+</style>
