@@ -7,7 +7,7 @@ layout: default
 
 {% assign show_sidebar = false %}
 {% if site.sidebar %}
-  {% if page.url == "/" or page.url contains "/page/" %}
+  {% if page.url == "/" or page.url contains "/page" %}
     {% assign show_sidebar = true %}
   {% endif %}
 {% endif %}
