@@ -91,14 +91,18 @@ announcement:
   enabled: true
   title: 📢 公告
   items:
-    - "提升英语 (_　_)。゜zｚＺ"
+    - "学习中。。。🧐"
 
-# Friends
-# title: 朋友名字（卡片主标题）
-# desc:  我给的备注（名字下方淡色小字）
-# avatar: 头像图片地址，留空则用名字首字母占位
 friends:
   - title: "wnahom"
     href: "https://wnahom.github.io/"
     avatar: "https://github.com/wnahom.png"
-    desc: "算法"
+    desc: "[算法]"
+  - title: "Daifresne"
+    href: "https://daifresne.github.io/"
+    avatar: "https://github.com/Daifresne.png"
+    desc: "[硬件安全] 蓝梁"
+  - title: "阿兰·亚瑟"
+    href: "https://arthurblog.pages.dev/"
+    avatar: "https://github.com/ImMrLee.png"
+    desc: "[内网]"
