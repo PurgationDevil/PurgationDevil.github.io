@@ -19,6 +19,8 @@
 
   // 运行时状态
   var currentUnit = null;
+  var currentMode = 'unit';      // 'unit' 正常单元 / 'custom' 错词自选
+  var lastCustomItems = null;    // 自定义练习的题目，用于“再练一次”
   var currentPool = [];
   var queue = [];
   var queueIdx = 0;
@@ -96,6 +98,13 @@
         <button type="button" class="vq-btn danger small" id="vq-clear-wrong">清空</button>
       </div>
       <div class="vq-wrongbook-summary" id="vq-wrongbook-summary"></div>
+      <div class="vq-wb-toolbar" id="vq-wb-toolbar">
+        <label class="vq-wb-selectall">
+          <input type="checkbox" class="vq-wb-check" id="vq-wb-checkall"> 全选
+        </label>
+        <span class="vq-wb-selected" id="vq-wb-selected">已选 0 个</span>
+        <button type="button" class="vq-btn small" id="vq-wb-practice-selected" disabled>🎯 练习选中</button>
+      </div>
       <div class="vq-wrongbook-units" id="vq-wrongbook-units"></div>
     </div>
   `;
@@ -302,16 +311,31 @@
 
   // ---------- 答题 ----------
   function startQuiz(unit) {
+    currentMode = 'unit';
+    lastCustomItems = null;
     currentUnit = unit;
     currentPool = UNIT_MAP[unit] || [];
-    queue = shuffle(currentPool).map(function (w) { return { w: w, chosen: null, options: null }; });
+    startSession(currentPool, 'Unit ' + unit);
+  }
+
+  // 错词自选练习：items 为完整词条数组
+  function startCustomQuiz(items, label) {
+    currentMode = 'custom';
+    lastCustomItems = items.slice();
+    currentUnit = null;
+    currentPool = items;
+    startSession(items, label || '错词练习');
+  }
+
+  function startSession(pool, label) {
+    queue = shuffle(pool).map(function (w) { return { w: w, chosen: null, options: null }; });
     queueIdx = 0;
     correctCount = 0;
     wrongList = [];
     if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
     stopSpeak();
 
-    $('vq-quiz-unit-label').textContent = 'Unit ' + unit + '（' + currentPool.length + ' 词）';
+    $('vq-quiz-unit-label').textContent = label + '（' + pool.length + ' 词）';
     go('quiz');
     renderQuestion();
   }
@@ -378,7 +402,7 @@
     queue.forEach(function (q) {
       if (q.chosen === null) return;
       if (q.chosen === q.w.meaning) c++;
-      else wl.push({ word: q.w.word, meaning: q.w.meaning, unit: currentUnit });
+      else wl.push({ word: q.w.word, meaning: q.w.meaning, unit: q.w.unit });
     });
     correctCount = c;
     wrongList = wl;
@@ -398,10 +422,10 @@
 
     var item = q.w;
     if (chosen === item.meaning) {
-      removeFromWrongBook(item.word, currentUnit);
+      removeFromWrongBook(item.word, item.unit);
       recordResult(item.word, true);
     } else {
-      addToWrongBook(item.word, item.meaning, currentUnit);
+      addToWrongBook(item.word, item.meaning, item.unit);
       recordResult(item.word, false);
     }
 
@@ -428,11 +452,12 @@
     queue.forEach(function (q) { if (q.chosen !== null) answered++; });
     var rate = answered === 0 ? 0 : Math.round((correctCount / answered) * 100);
     $('vq-score').textContent = rate + '%';
+    var label = currentMode === 'custom' ? '错词练习' : 'Unit ' + currentUnit;
     $('vq-result-detail').textContent =
-      'Unit ' + currentUnit + '：正确 ' + correctCount + ' / ' + answered + ' 题' +
+      label + '：正确 ' + correctCount + ' / ' + answered + ' 题' +
       (queue.length > answered ? '（未做完 ' + (queue.length - answered) + ' 题）' : '') +
       (wrongList.length > 0 ? ' · 错误 ' + wrongList.length : ' · 全部答对 🎉');
-    $('vq-restart-btn').dataset.unit = currentUnit;
+    $('vq-restart-btn').dataset.unit = currentUnit || '';
 
     var detail = $('vq-wrong-detail');
     if (wrongList.length > 0) {
@@ -481,6 +506,7 @@
 
       html += '<div class="vq-wb-unit-block">' +
         '<div class="vq-wb-unit-header">' +
+          '<input type="checkbox" class="vq-wb-check vq-wb-unit-check" data-unit="' + u + '" title="全选本单元">' +
           '<span class="vq-wb-unit-name">Unit ' + u + '</span>' +
           '<span class="vq-wb-unit-meta">' + words.length + ' 词 · 累计错 ' + wt + ' 次</span>' +
           '<button type="button" class="vq-btn secondary small" data-practice-unit="' + u + '">🎯 练这个</button>' +
@@ -489,6 +515,7 @@
       words.forEach(function (w) {
         var times = stats[w] ? stats[w].w : 0;
         html += '<div class="vq-wb-word-item">' +
+          '<input type="checkbox" class="vq-wb-check" data-unit="' + u + '" data-word="' + esc(w) + '">' +
           '<span class="w">' + esc(w) + '</span>' +
           '<span class="count">×' + times + '</span>' +
           '<span class="m">' + esc(book[k][w].meaning) + '</span>' +
@@ -501,6 +528,60 @@
       html = '<div style="text-align:center;color:var(--vq-muted);padding:40px 0;">📭 错题本是空的</div>';
     }
     $('vq-wrongbook-units').innerHTML = html;
+    $('vq-wb-toolbar').style.display = hasAny ? '' : 'none';
+    updatePracticeBtn();
+  }
+
+  // 读取当前勾选的错词，返回补全了 mnemonic 的完整词条
+  function getSelectedWrongItems() {
+    var book = loadWrongBook();
+    var items = [];
+    document.querySelectorAll('.vq-wb-check[data-word]:checked').forEach(function (box) {
+      var w = box.getAttribute('data-word');
+      var u = parseInt(box.getAttribute('data-unit'), 10);
+      var full = findWord(w, u);
+      if (full) { items.push(full); return; }
+      var m = (book[u] && book[u][w]) ? book[u][w].meaning : '';
+      items.push({ word: w, meaning: m, unit: u, mnemonic: '' });
+    });
+    return items;
+  }
+
+  function findWord(word, unit) {
+    if (!WORDS) return null;
+    var fallback = null;
+    for (var i = 0; i < WORDS.length; i++) {
+      if (WORDS[i].word !== word) continue;
+      if (WORDS[i].unit === unit) return WORDS[i];
+      if (!fallback) fallback = WORDS[i];
+    }
+    return fallback;
+  }
+
+  function updatePracticeBtn() {
+    var boxes = document.querySelectorAll('.vq-wb-check[data-word]');
+    var checked = document.querySelectorAll('.vq-wb-check[data-word]:checked');
+    var n = checked.length;
+    var btn = $('vq-wb-practice-selected');
+    if (btn) {
+      btn.disabled = n === 0;
+      btn.textContent = n > 0 ? '🎯 练习选中 (' + n + ')' : '🎯 练习选中';
+    }
+    var sel = $('vq-wb-selected');
+    if (sel) sel.textContent = n > 0 ? '已选 ' + n + ' 个' : '已选 0 个';
+    var all = $('vq-wb-checkall');
+    if (all) {
+      all.checked = n > 0 && n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+    }
+    // 同步每个 Unit 头部复选框的三态
+    document.querySelectorAll('.vq-wb-unit-check').forEach(function (ub) {
+      var uu = ub.getAttribute('data-unit');
+      var unitAll = document.querySelectorAll('.vq-wb-check[data-word][data-unit="' + uu + '"]');
+      var unitOn = document.querySelectorAll('.vq-wb-check[data-word][data-unit="' + uu + '"]:checked');
+      ub.checked = unitOn.length > 0 && unitOn.length === unitAll.length;
+      ub.indeterminate = unitOn.length > 0 && unitOn.length < unitAll.length;
+    });
   }
 
   // ---------- 事件代理 ----------
@@ -543,13 +624,43 @@
       return;
     }
 
+    // 错题本内：全选
+    if (t.id === 'vq-wb-checkall') {
+      var on = t.checked;
+      document.querySelectorAll('.vq-wb-check[data-word]').forEach(function (b) { b.checked = on; });
+      updatePracticeBtn();
+      return;
+    }
+    // 错题本内：Unit 级全选
+    if (t.classList && t.classList.contains('vq-wb-unit-check')) {
+      var unitKey = t.getAttribute('data-unit');
+      document.querySelectorAll('.vq-wb-check[data-word][data-unit="' + unitKey + '"]').forEach(function (b) { b.checked = t.checked; });
+      updatePracticeBtn();
+      return;
+    }
+    // 错题本内：单个勾选
+    if (t.classList && t.classList.contains('vq-wb-check') && t.hasAttribute('data-word')) {
+      updatePracticeBtn();
+      return;
+    }
+    // 错题本内：练习选中
+    if (t.id === 'vq-wb-practice-selected') {
+      var picked = getSelectedWrongItems();
+      if (picked.length === 0) return;
+      startCustomQuiz(picked, '错词练习');
+      return;
+    }
+
     var id = t.id;
     if (id === 'vq-go-select') { renderUnitGrid(); go('select'); }
     else if (id === 'vq-go-wrongbook') { renderWrongBook(); go('wrongbook'); }
     else if (id === 'vq-quit-quiz') { if (confirm('确定结束本轮测试？')) showResult(); }
     else if (id === 'vq-next-btn') nextQuestion();
     else if (id === 'vq-prev-btn') prevQuestion();
-    else if (id === 'vq-restart-btn') startQuiz(parseInt(t.dataset.unit, 10));
+    else if (id === 'vq-restart-btn') {
+      if (currentMode === 'custom' && lastCustomItems) startCustomQuiz(lastCustomItems, '错词练习');
+      else startQuiz(parseInt(t.dataset.unit, 10));
+    }
     else if (id === 'vq-back-to-select') { renderUnitGrid(); go('select'); }
     else if (id === 'vq-clear-wrong') {
       if (confirm('确定清空所有错题记录？')) {
