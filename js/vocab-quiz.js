@@ -422,7 +422,7 @@
 
     var item = q.w;
     if (chosen === item.meaning) {
-      removeFromWrongBook(item.word, item.unit);
+      // 答对不再自动移出错题本，只能手动移除或清空
       recordResult(item.word, true);
     } else {
       addToWrongBook(item.word, item.meaning, item.unit);
