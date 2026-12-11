@@ -95,7 +95,14 @@
       <div class="vq-page-header">
         <button type="button" class="vq-back-btn" data-go="select">← 返回</button>
         <h3>📖 错题本</h3>
-        <button type="button" class="vq-btn danger small" id="vq-clear-wrong">清空</button>
+        <div class="vq-header-actions">
+          <button type="button" class="vq-btn secondary small" id="vq-wb-add-toggle">＋ 添加</button>
+          <button type="button" class="vq-btn danger small" id="vq-clear-wrong">清空</button>
+        </div>
+      </div>
+      <div class="vq-add-panel vq-hidden" id="vq-add-panel">
+        <input type="text" class="vq-add-input" id="vq-add-input" placeholder="输入英文单词搜索，如 abandon" autocomplete="off" spellcheck="false">
+        <div class="vq-add-results" id="vq-add-results"></div>
       </div>
       <div class="vq-wrongbook-summary" id="vq-wrongbook-summary"></div>
       <div class="vq-wb-toolbar" id="vq-wb-toolbar">
@@ -517,7 +524,7 @@
         html += '<div class="vq-wb-word-item">' +
           '<input type="checkbox" class="vq-wb-check" data-unit="' + u + '" data-word="' + esc(w) + '">' +
           '<span class="w">' + esc(w) + '</span>' +
-          '<span class="count">×' + times + '</span>' +
+          '<span class="count">' + (times > 0 ? '×' + times : '手动') + '</span>' +
           '<span class="m">' + esc(book[k][w].meaning) + '</span>' +
           '<button type="button" class="vq-remove-wrong" data-unit="' + u + '" data-word="' + esc(w) + '" title="从错题本移除">✕</button>' +
         '</div>';
@@ -530,6 +537,44 @@
     $('vq-wrongbook-units').innerHTML = html;
     $('vq-wb-toolbar').style.display = hasAny ? '' : 'none';
     updatePracticeBtn();
+  }
+
+  // ---------- 手动添加错词 ----------
+  function renderAddResults(kw) {
+    var box = $('vq-add-results');
+    if (!box) return;
+    var key = (kw || '').trim().toLowerCase();
+    if (!key) { box.innerHTML = ''; return; }
+    if (!WORDS) { box.innerHTML = '<div class="vq-add-empty">题库还在加载…</div>'; return; }
+
+    var hits = [];
+    var i;
+    // 前缀匹配优先
+    for (i = 0; i < WORDS.length && hits.length < 12; i++) {
+      if (WORDS[i].word.indexOf(key) === 0) hits.push(WORDS[i]);
+    }
+    // 再补充包含匹配
+    for (i = 0; i < WORDS.length && hits.length < 12; i++) {
+      if (WORDS[i].word.indexOf(key) > 0 && hits.indexOf(WORDS[i]) === -1) hits.push(WORDS[i]);
+    }
+    if (!hits.length) {
+      box.innerHTML = '<div class="vq-add-empty">题库里没有匹配「' + esc(key) + '」的单词</div>';
+      return;
+    }
+
+    var book = loadWrongBook();
+    var html = '';
+    hits.forEach(function (w) {
+      var inBook = !!(book[w.unit] && book[w.unit][w.word]);
+      html += '<button type="button" class="vq-add-item' + (inBook ? ' added' : '') + '"' +
+        ' data-word="' + esc(w.word) + '" data-unit="' + w.unit + '"' + (inBook ? ' disabled' : '') + '>' +
+        '<span class="w">' + esc(w.word) + '</span>' +
+        '<span class="m">' + esc(w.meaning) + '</span>' +
+        '<span class="u">Unit ' + w.unit + '</span>' +
+        '<span class="act">' + (inBook ? '已加入' : '＋ 加入') + '</span>' +
+        '</button>';
+    });
+    box.innerHTML = html;
   }
 
   // 读取当前勾选的错词，返回补全了 mnemonic 的完整词条
@@ -624,6 +669,30 @@
       return;
     }
 
+    // 错题本内：展开/收起手动添加面板
+    if (t.id === 'vq-wb-add-toggle') {
+      var panel = $('vq-add-panel');
+      var willOpen = panel.classList.contains('vq-hidden');
+      panel.classList.toggle('vq-hidden', !willOpen);
+      if (willOpen) {
+        $('vq-add-input').value = '';
+        renderAddResults('');
+        $('vq-add-input').focus();
+      }
+      return;
+    }
+    // 错题本内：点击搜索结果加入
+    var addItem = t.closest('.vq-add-item');
+    if (addItem && !addItem.disabled) {
+      var pickedWord = findWord(addItem.getAttribute('data-word'), parseInt(addItem.getAttribute('data-unit'), 10));
+      if (pickedWord) {
+        addToWrongBook(pickedWord.word, pickedWord.meaning, pickedWord.unit);
+        renderWrongBook();
+        renderAddResults($('vq-add-input').value);
+      }
+      return;
+    }
+
     // 错题本内：全选
     if (t.id === 'vq-wb-checkall') {
       var on = t.checked;
@@ -663,12 +732,19 @@
     }
     else if (id === 'vq-back-to-select') { renderUnitGrid(); go('select'); }
     else if (id === 'vq-clear-wrong') {
-      if (confirm('确定清空所有错题记录？')) {
+      var clearCnt = wrongBookTotalWords();
+      if (clearCnt === 0) return;
+      if (confirm('确定清空错题本？\n共 ' + clearCnt + ' 个单词，清空后不可恢复。')) {
         clearWrongBook();
         renderWrongBook();
         renderUnitGrid();
       }
     }
+  });
+
+  // 手动添加：输入即时搜索
+  root.addEventListener('input', function (e) {
+    if (e.target.id === 'vq-add-input') renderAddResults(e.target.value);
   });
 
   // ---------- 启动 ----------
