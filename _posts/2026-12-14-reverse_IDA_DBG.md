@@ -32,7 +32,7 @@ int main(void){
 }
 ```
 
-并 Release 状态下执行并生成 Release 版的 EXE 文件。（在 `.\0bu\x64\Release\` 下）
+并 Release 状态下执行并生成 Release 版（更精简）的 EXE 文件。（在 `.\0bu\x64\Release\` 下）
 
 扔入 dbg 调试：此时 dbg 会在系统断点停下，如果没有很强的反调试就直接按 F9 执行到程序入口处。该入口并非是 `main` 函数入口，按 G 切换图形界面。这里用 ida 看会更清晰一些。
 
@@ -135,9 +135,11 @@ python [py文件]。
 
 其系统环境变量就是 `char** envp`；`[py文件]` 的位置就是 `char** argv`；`argc` (`ECX`) = 2，`argv[0]` 是 `"python"`（或解释器路径），`argv[1]` 是 `"script.py"`。
 
-### 恢复程序设计者的思路
+---
 
-进入下一个阶段。打开 VS，修改为以下代码并运行生成 EXE。
+### 简述 Release 生成和 DeBug 生成
+
+进入下一个阶段。打开 VS，修改为以下代码并运行生成 Release 和 DeBug 两份的 EXE。
 
 ```cpp
 #include <stdio.h>
@@ -158,6 +160,93 @@ int main(void){
     return 0;
 }
 ```
+
+首先看 Release 的汇编：
+
+```asm
+sub     rsp, 38h
+call    ?calculate@@YAHHHHHH@Z ; calculate(int,int,int,int,int)
+mov     edx, eax
+ea     rcx, _Format    ; "%d\n"
+call    printf
+xor     eax, eax
+add     rsp, 38h
+retn
+    main endp
+mov     eax, 5Dh
+retn
+	?calculate@@YAHHHHHH@Z endp
+```
+
+没有乱七八糟的其他算法，直接体现出最精简的代码逻辑。就好像 x64dbg 调试带有各种混淆的状况一样非常的清晰简洁易懂。
+
+然后再来看 DeBug 的汇编：
+
+```asm
+push    rbp
+push    rdi
+sub     rsp, 118h
+lea     rbp, [rsp+30h]
+lea     rcx, __478333DD_0bu@cpp ; JMC_flag
+call    j___CheckForDebuggerJustMyCode
+nop
+mov     [rsp+120h+e], 8 ; e
+mov     r9d, 5          ; d
+mov     r8d, 3          ; c
+mov     edx, 14h        ; b
+mov     ecx, 0Ah        ; n10
+call    j_?calculate@@YAHHHHHH@Z ; calculate(int,int,int,int,int)
+mov     [rbp+0F0h+result], eax
+mov     edx, [rbp+0F0h+result]
+lea     rcx, Format     ; "%d\n"
+call    j_printf
+nop
+xor     eax, eax
+lea     rsp, [rbp+0E8h]
+pop     rdi
+pop     rbp
+retn
+    main endp
+mov     [rsp-8+d], r9d
+mov     [rsp-8+c], r8d
+mov     [rsp-8+b], edx
+mov     [rsp-8+a], ecx
+push    rbp
+push    rdi
+sub     rsp, 108h
+lea     rbp, [rsp+20h]
+lea     rcx, __478333DD_0bu@cpp ; JMC_flag
+call    j___CheckForDebuggerJustMyCode
+nop
+mov     eax, [rbp+0F0h+b]
+mov     ecx, [rbp+0F0h+a]
+add     ecx, eax
+mov     eax, ecx
+mov     [rbp+0F0h+result], eax
+mov     eax, [rbp+0F0h+result]
+imul    eax, [rbp+0F0h+c]
+mov     [rbp+0F0h+result], eax
+mov     eax, [rbp+0F0h+d]
+mov     ecx, [rbp+0F0h+result]
+sub     ecx, eax
+mov     eax, ecx
+mov     [rbp+0F0h+result], eax
+mov     eax, [rbp+0F0h+e]
+mov     ecx, [rbp+0F0h+result]
+add     ecx, eax
+mov     eax, ecx
+mov     [rbp+0F0h+result], eax
+mov     eax, [rbp+0F0h+result]
+lea     rsp, [rbp+0E8h]
+pop     rdi
+pop     rbp
+retn
+    ?calculate@@YAHHHHHH@Z endp
+```
+
+这明显就是原 C++ 完整转汇编后的代码。所以在理解代码方面后期会直接用 DeBug 生成的 EXE 文件。
+
+*正在加载中......* 😀
 
 ------
 
