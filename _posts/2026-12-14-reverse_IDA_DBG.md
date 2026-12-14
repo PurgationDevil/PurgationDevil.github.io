@@ -1,0 +1,163 @@
+---
+layout: post
+title: "逆向 -- IDA 与 DBG"
+toc: true
+date: 2026-12-14
+categories: 分类名称
+tags: [操作系统, 逆向工程]
+---
+
+## 操作环境
+
+win 10 / 11 系统，Visual Studio 或 Visual Studio Code，IDA_Pro，x64dbg。
+
+本文章环境：win 11 系统，Visual Studio 2022，IDA_Pro 9.4 美化版，x64dbg。
+
+---
+
+## 实战
+
+### `start` 函数与 `main` 函数
+
+**基础**：用户态从 CRT 启动代码入手，逐步追踪到用户编写的 `main` 函数。
+
+首先用 VS 开启一个新项目：这里命名为 “0bu”。然后写入
+
+```cpp
+#include <stdio.h>
+
+int main(void){
+    puts("Hello, world!");
+    return 0;
+}
+```
+
+并 Release 状态下执行并生成 Release 版的 EXE 文件。（在 `.\0bu\x64\Release\` 下）
+
+扔入 dbg 调试：此时 dbg 会在系统断点停下，如果没有很强的反调试就直接按 F9 执行到程序入口处。该入口并非是 `main` 函数入口，按 G 切换图形界面。这里用 ida 看会更清晰一些。
+
+扔入 ida 分析：它会直接显示 `main` 函数，在函数中搜索 `mainCRTStartup` 并跳转到这个函数。
+
+```cpp
+__int64 __fastcall mainCRTStartup(void *__formal)
+{
+  _security_init_cookie();	// 初始化安全 Cookie
+  return _scrt_common_main_seh();	// CRT 初始化与启动流程
+}
+```
+
+这个函数就是 start 程序入口。也就是 dbg 的第二个默认断点。很明显它们的逻辑极其相似。
+
+| ![屏幕截图 2026-12-13 141925](./../img/posts/ida_dbg/屏幕截图 2026-12-13 141925.png) | ![屏幕截图 2026-12-13 141810](./../img/posts/ida_dbg/屏幕截图 2026-12-13 141810.png) |
+| ------------------------------------------------------------ | ------------------------------------------------------------ |
+
+`_security_init_cookie()` 是微软安全函数这里不做分析。进入 ` _scrt_common_main_seh()` 看如何找到 main 函数，或者说如果在 `main` 函数前有反调试怎么办。
+
+```cpp
+__int64 __fastcall _scrt_common_main_seh()
+{
+  unsigned int is_nested; // ebx
+  char v1; // si
+  __int64 v3; // rcx
+  _QWORD *dyn_tls_init_callback; // rax
+  __int64 v5; // rcx
+  void (__fastcall **dyn_tls_init_callback_1)(_QWORD, __int64); // rbx
+  _tls_callback_type *dyn_tls_dtor_callback; // rax
+  _tls_callback_type *dyn_tls_dtor_callback_1; // rbx
+  char **initial_narrow_environment_0; // rdi
+  char **argv; // rbx
+  int *p_argc; // rax
+
+  if ( !_scrt_initialize_crt(module_type: exe) )	// CRT 初始化
+  {
+    _scrt_fastfail(code: 7u);
+    goto LABEL_19;
+  }
+  v1 = 0;
+  LOBYTE(is_nested) = _scrt_acquire_startup_lock();	// 防止重复初始化
+  if ( _scrt_current_native_startup_state == initializing )
+  {
+LABEL_19:
+    _scrt_fastfail(code: 7u);
+    goto LABEL_20;
+  }
+  if ( _scrt_current_native_startup_state != uninitialized )
+  {
+    v1 = 1;
+  }
+  else
+  {
+    _scrt_current_native_startup_state = initializing;
+    if ( initterm_e_0(First: _xi_a, Last: _xi_z) != 0 )	// 全局初始化
+      return 255;
+    initterm_0(First: _xc_a, Last: _xc_z);	 // C++ 初始化
+    _scrt_current_native_startup_state = initialized;
+  }
+  _scrt_release_startup_lock(is_nested);
+  dyn_tls_init_callback = (_QWORD *)_scrt_get_dyn_tls_init_callback(a1: v3);
+  dyn_tls_init_callback_1 = (void (__fastcall **)(_QWORD, __int64))dyn_tls_init_callback;
+  if ( *dyn_tls_init_callback != 0 && _scrt_is_nonwritable_in_current_image(target: dyn_tls_init_callback) )
+    (*dyn_tls_init_callback_1)(a1: 0, a2: 2);	// TLS 初始化
+  dyn_tls_dtor_callback = (_tls_callback_type *)_scrt_get_dyn_tls_dtor_callback(a1: v5);
+  dyn_tls_dtor_callback_1 = dyn_tls_dtor_callback;
+  if ( *dyn_tls_dtor_callback != nullptr && _scrt_is_nonwritable_in_current_image(target: dyn_tls_dtor_callback) )
+    register_thread_local_exe_atexit_callback_0(Callback: *dyn_tls_dtor_callback_1);
+  initial_narrow_environment_0 = get_initial_narrow_environment_0();
+  argv = *_p___argv_0();
+  p_argc = _p___argc_0();
+  is_nested = main(argc: *p_argc, (const char **)argv, envp: (const char **)initial_narrow_environment_0);	// main 及环境参数
+  if ( !_scrt_is_managed_app() )
+LABEL_20:
+    exit_0(Code: is_nested);	// 程序退出
+  if ( v1 == 0 )
+    cexit_0();					// 程序退出
+  _scrt_uninitialize_crt(is_terminating: true, from_exit: false);
+  return is_nested;
+}
+```
+
+`main` 函数通常跟着 2~3 个参数，或者函数内部直接调用 `puts` / `printf`。
+
+汇编视图在 `mov     r8, rdi` （`main` 的第一个传入参数）这里下断点并步入 `main` 函数就会发现：传入了两个地址和一个 “1”。
+
+| **指令**         | 对应 C 参数   | 里面存的到底是什么？                                         |
+| ---------------- | ------------- | ------------------------------------------------------------ |
+| `mov r8, rdi`    | `char** envp` | (第 3 参数) **指针（地址）**：指向**环境变量字符串数组**（例如 `"PATH=C:\Windows..."`）的内存首地址。 |
+| `mov rdx, rbx`   | `char** argv` | (第 2 参数) **指针（地址）**：指向**命令行参数字符串数组**（第 0 项就是你这个 `.exe` 的路径字符串）的内存首地址。 |
+| `mov ecx, [rax]` | `int argc`    | (第 1 参数) **普通整数（整型）**：表示命令行参数的个数。直接运行程序时，它的值就是 **`1`**（对应低 32 位寄存器 `ECX`）。 |
+
+拿 Python 举例，我有配好的 Python 环境（系统环境变量和.py文件）然后我要运行
+
+```
+python [py文件]。
+```
+
+其系统环境变量就是 `char** envp`；`[py文件]` 的位置就是 `char** argv`；`argc` (`ECX`) = 2，`argv[0]` 是 `"python"`（或解释器路径），`argv[1]` 是 `"script.py"`。
+
+### 恢复程序设计者的思路
+
+进入下一个阶段。打开 VS，修改为以下代码并运行生成 EXE。
+
+```cpp
+#include <stdio.h>
+
+__declspec(noinline)
+int calculate(int a, int b, int c, int d, int e){
+    int result = a + b;
+    result = result * c;
+    result = result - d;
+    result = result + e;
+
+    return result;
+}
+
+int main(void){
+    int result = calculate(10, 20, 3, 5, 8);
+    printf("%d\n", result);
+    return 0;
+}
+```
+
+------
+
+如果你在阅读时发现了任何错误，请评论或发邮件告诉我，因为错误是学习和发展的一部分！
