@@ -2,9 +2,9 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-14
+date: 2026-12-15
 categories: 分类名称
-tags: [操作系统, 逆向工程]
+tags: [逆向工程]
 ---
 
 ## 操作环境
@@ -15,7 +15,11 @@ win 10 / 11 系统，Visual Studio 或 Visual Studio Code，IDA_Pro，x64dbg。
 
 ---
 
-## 实战
+## 无命名基础
+
+### 小端序
+
+*明天写*
 
 ### `start` 函数与 `main` 函数
 
@@ -245,6 +249,82 @@ retn
 ```
 
 这明显就是原 C++ 完整转汇编后的代码。所以在理解代码方面后期会直接用 DeBug 生成的 EXE 文件。
+
+---
+
+## 实战
+
+### L1 -- 无符号普通 PE
+
+```cpp
+#include <stdio.h>
+#include <stdint.h>
+
+const uint8_t target[8] = { 0x08, 0x20, 0x0E, 0x22, 0x0C, 0x0E, 0x25, 0x82 };
+
+__declspec(noinline) int check_flag(const char* input) {
+    size_t len = 0;
+    while (input[len] != '\0' && len < 8) {
+        len++;
+    }
+    if (len != 8) return 0;
+
+    for (uint8_t i = 0; i < 8; i++) {
+        uint8_t c = (uint8_t)input[i];
+        c ^= 0x5A;
+        c += i;
+        if (c != target[i]) return 0;
+    }
+    return 1;
+}
+
+int main() {
+    char buf[8];
+    printf("Input: ");
+    if (scanf_s("%63s", buf, 0x40) <= 0) {
+        puts("Wrong!");
+        return 0;
+    }
+    if (check_flag(buf)) {
+        puts("Correct!");
+    } else {
+        puts("Wrong!");
+    }
+    return 0;
+}
+```
+
+先来一个简单的找找感觉。（复制粘贴时尽量不要直接理解源代码）
+
+拿到 IDA 的结果，进入 `main` 函数。伪 C + 图形界面汇编 理解程序。这只是一个简单的密码验证程序。
+
+简单到只有**一个主函数**和一个调用的加密函数。
+
+主函数是**接收输入和输出**，`check_flag` 是**加密及验证**。
+
+加密：\[ ((input[i]\oplus 0x5A)+i)\bmod 256=0x08 \]
+
+解密：\[ input[i]=((0x08-i)\bmod256)\oplus0x5A \]
+
+不过这里有两个缺陷，也是刻意如此设计。因为这些东西伪代码是不会显示出来的。这也是为什么伪代码只看逻辑的原因，因为**伪代码不可信**。
+
+首先就是非常明显的输入与验证字符长度问题。长度检查的逻辑是**循环检查前八个字节不为 0 且长度必须大于等于8**，超出部分不再检查。而输入字符串 `"%63s"` 一共可写入 63 个字符！
+
+其次的就是重点（**伪代码不可信**）。汇编中，明显写出：
+
+```asm
+mov     r8d, 40h ; '@'
+lea     rdx, [rbp+0F0h+buf]
+lea     rcx, a63s       ; "%63s"
+```
+
+**被分配的空间**只有 `40h`，x64 换算为 8 字节。而 `scanf` **最多可以写入 63 个字符加终止符**。这些东西并不会写在伪代码中。IDA 的伪代码只是工具伪造的并非源代码。**这实际上引入了栈缓冲区溢出漏洞。**
+
+---
+
+**接下来入动态分析：x64dbg 现场**
+
+
 
 *正在加载中......* 😀
 
