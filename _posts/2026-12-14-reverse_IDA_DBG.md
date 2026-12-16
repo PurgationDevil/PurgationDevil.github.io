@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-15
+date: 2026-12-16
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -19,7 +19,15 @@ win 10 / 11 系统，Visual Studio 或 Visual Studio Code，IDA_Pro，x64dbg。
 
 ### 小端序
 
-*明天写*
+人类的书写顺序是从上到下，从左到右。机器也如此被定义，机器码也是从左到右依次执行。但是在书写数字时是从左到右高位到低位，这就出现了 “小端序” 这样一个叫法。比如我在修改 “怪怪水族馆(InsaniquariumDeluxe)” 的 userdata 时：
+
+![屏幕截图 2026-12-16 190228](./../img/posts/ida_dbg/屏幕截图 2026-12-16 190228.png)
+
+从 `0x03` 至 `0x06` 这就是一个申请 4 字节空间的整型数字。整个文件从左到右从上到下被机器读取使用。这就是小端序的作用。
+
+*我发现有很多人只知道小端序和赋值类型声明但不知道具体原理，所以单拎出来提一嘴。*
+
+---
 
 ### `start` 函数与 `main` 函数
 
@@ -324,7 +332,124 @@ lea     rcx, a63s       ; "%63s"
 
 **接下来入动态分析：x64dbg 现场**
 
+“大胆假设，小心求证。” 在逆向中，“大胆假设” 就是在 IDA 的静态分析中得出的结论，“小心求证” 就是在 x64dbg 中通过追踪输入的 “污点数据” 得到验证。这或许是多此一举，但是在程序加入各种混淆 + 反调试下，动态调试就显得非常有必要了。
 
+在 IDA 中**找到** `scanf` 输入那行并在 x64dbg **下断点**。输入字符串并直接在内存窗口里选中这几个字节下**硬件访问断点**。
+
+**任何一条指令只要读取或修改了输入**，x64dbg 就会瞬间断下来。不需要管程序外面套了多少层壳、多少垃圾循环，只要顺着每次断下来的指令（`xor`、`add`、`shl`），就能亲眼看着输入一步步被揉捏变形，直到它去跟某个神秘常量做 `cmp`。
+
+---
+
+### L2 -- 控制流混淆 + 间接调用
+
+```cpp
+#include <cstdio>
+#include <cstring>
+#include <cstdint>
+#include <windows.h>
+
+volatile int g_InitFlag = 0;
+volatile int g_State = 0;
+
+const uint8_t g_Target[8] = { 0x16, 0x6E, 0x0B, 0x6C, 0x13, 0x02, 0x6D, 0x6F };
+
+#define NO_INLINE __declspec(noinline)
+
+NO_INLINE int CheckEnvironment() {
+    if (IsDebuggerPresent()) {
+        return 1;
+    }
+    return 0;
+}
+
+NO_INLINE const uint8_t* GetKeyOrContext(int mode) {
+    static const uint8_t kTable[] = { 0x55, 0xAA, 0x33, 0xCC };
+    if (mode == 0) {
+        return g_Target;
+    }
+    return kTable;
+}
+
+NO_INLINE int VerifySerialCore(const char* input, const uint8_t* target) {
+    if (strlen(input) != 8) {
+        return 0;
+    }
+    for (int i = 0; i < 8; ++i) {
+        uint8_t transformed = (static_cast<uint8_t>(input[i]) ^ 0x5A) + i;
+        if (transformed != target[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+NO_INLINE int CheckSerialFlattened(const char* serial) {
+    int result = 0;
+    const uint8_t* contextPtr = nullptr;
+
+    if (CheckEnvironment() != 0) {
+        return 0;
+    }
+
+    if (g_InitFlag == 0) {
+        g_State = 1;
+    }
+    else {
+        g_State = 2;
+    }
+
+    while (true) {
+        switch (g_State) {
+        case 1: {
+            contextPtr = GetKeyOrContext(0);
+            int ok = VerifySerialCore(serial, contextPtr);
+            if (ok == 0) {
+                g_State = 2;
+            }
+            else {
+                result = 1;
+                g_State = 99;
+            }
+            break;
+        }
+        case 2: {
+            result = 0;
+            g_State = 99;
+            break;
+        }
+        default: {
+            if (g_State == 99) {
+                return result;
+            }
+            return 0;
+        }
+        }
+    }
+}
+
+int main() {
+    char buffer[64] = { 0 };
+
+    printf("Serial: ");
+    if (scanf_s("%63s", buffer, (unsigned)_countof(buffer)) <= 0) {
+        return 0;
+    }
+
+    typedef int (*CheckFuncPtr)(const char*);
+    volatile CheckFuncPtr pCheck = &CheckSerialFlattened;
+
+    int isValid = pCheck(buffer);
+
+    if (isValid != 0) {
+        puts("Correct!");
+    }
+    else {
+        puts("Wrong!");
+    }
+
+    return 0;
+}
+```
 
 *正在加载中......* 😀
 
