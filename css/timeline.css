@@ -1,0 +1,91 @@
+/* ============================================================
+ * timeline.css — Butterfly 风格竖版时间线
+ * 用法见文章中的 HTML 模板（.timeline > .timeline-item）
+ * 颜色类：blue / pink / red / purple / orange / green（可省略）
+ * ============================================================ */
+
+.post-container .timeline {
+  --tl-color: #49b1f5;
+  --tl-bg: #e4f3fd;
+  --tl-dot-bg: #ffffff;
+
+  margin: 0 0 20px 10px;
+  padding: 14px 20px 5px;
+  border-left: 2px solid var(--tl-color);
+}
+
+.post-container .timeline.blue   { --tl-color: #428bca; --tl-bg: rgba(66, 139, 202, 0.2); }
+.post-container .timeline.pink   { --tl-color: #ff69b4; --tl-bg: rgba(255, 105, 180, 0.2); }
+.post-container .timeline.red    { --tl-color: #ff0000; --tl-bg: rgba(255, 0, 0, 0.2); }
+.post-container .timeline.purple { --tl-color: #6f42c1; --tl-bg: rgba(111, 66, 193, 0.2); }
+.post-container .timeline.orange { --tl-color: #ff8c00; --tl-bg: rgba(255, 140, 0, 0.2); }
+.post-container .timeline.green  { --tl-color: #5cb85c; --tl-bg: rgba(92, 184, 92, 0.2); }
+
+.post-container .timeline .timeline-item {
+  margin: 0 0 15px;
+}
+
+.post-container .timeline .timeline-item .timeline-item-title {
+  position: relative;
+}
+
+.post-container .timeline .timeline-item .item-circle > p {
+  margin: 0 0 8px;
+  font-weight: 500;
+}
+
+/* 时间节点圆点 */
+.post-container .timeline .timeline-item .item-circle::before {
+  position: absolute;
+  top: 50%;
+  left: -27px;
+  width: 6px;
+  height: 6px;
+  border: 3px solid #d1d5db;
+  border-radius: 50%;
+  background: var(--tl-dot-bg);
+  content: '';
+  transition: border-color 0.3s;
+  transform: translate(0, -50%);
+}
+
+.post-container .timeline .timeline-item:hover .item-circle::before {
+  border-color: var(--tl-color);
+}
+
+/* 年份标题节点 */
+.post-container .timeline .timeline-item.headline .timeline-item-title .item-circle > p {
+  font-weight: 600;
+  font-size: 1.2em;
+}
+
+.post-container .timeline .timeline-item.headline .timeline-item-title .item-circle::before {
+  left: -28px;
+  border: 4px solid var(--tl-color);
+}
+
+.post-container .timeline .timeline-item.headline:hover .item-circle::before {
+  border-color: var(--tl-color);
+}
+
+/* 内容卡片 */
+.post-container .timeline .timeline-item .timeline-item-content {
+  position: relative;
+  padding: 12px 15px;
+  border-radius: 8px;
+  background: var(--tl-bg);
+  font-size: 0.93em;
+}
+
+.post-container .timeline .timeline-item .timeline-item-content > :last-child {
+  margin-bottom: 0;
+}
+
+.post-container .timeline .timeline-item .timeline-item-content img {
+  margin: 8px 0;
+  max-width: 100%;
+}
+
+.post-container .timeline + .timeline {
+  margin-top: -20px;
+}
