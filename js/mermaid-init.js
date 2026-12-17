@@ -27,7 +27,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     var mermaidPatterns = ['%%{init:', 'graph ', 'flowchart ', 'sequenceDiagram', 'classDiagram',
-                          'stateDiagram', 'pie ', 'gantt', 'erDiagram', 'journey', 'mindmap'];
+                          'stateDiagram', 'pie ', 'gantt', 'erDiagram', 'journey', 'mindmap', 'timeline'];
 
     document.querySelectorAll('pre').forEach(function(pre) {
         var code = pre.querySelector('code');
