@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-16
+date: 2026-12-17
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -190,7 +190,7 @@ retn
 	?calculate@@YAHHHHHH@Z endp
 ```
 
-没有乱七八糟的其他算法，直接体现出最精简的代码逻辑。就好像 x64dbg 调试带有各种混淆的状况一样非常的清晰简洁易懂。
+没有乱七八糟的其他算法，直接体现的执行的机器码，包括混淆机器码。
 
 然后再来看 DeBug 的汇编：
 
@@ -256,7 +256,11 @@ retn
     ?calculate@@YAHHHHHH@Z endp
 ```
 
-这明显就是原 C++ 完整转汇编后的代码。所以在理解代码方面后期会直接用 DeBug 生成的 EXE 文件。
+这明显就是原 C++ 完整转汇编后的代码。
+
+所以在理解代码方面后期会直接用 Release 生成的 EXE 文件。为了防止优化带来的便利，需要在 VS 右侧的**解决方案资源管理器**中右键点击**项目名称**，选择最下方的**属性 (Properties)**。并配置成如图所示。
+
+![屏幕截图 2026-12-17 185858](./../img/posts/ida_dbg/屏幕截图 2026-12-17 185858.png)
 
 ---
 
@@ -343,113 +347,145 @@ lea     rcx, a63s       ; "%63s"
 ### L2 -- 控制流混淆 + 间接调用
 
 ```cpp
-#include <cstdio>
-#include <cstring>
-#include <cstdint>
-#include <windows.h>
+#include <stdio.h>
+#include <Windows.h>
+#include <stdint.h>
 
-volatile int g_InitFlag = 0;
-volatile int g_State = 0;
+typedef int (*CHECK_FN)(
+    const unsigned char* input,
+    const unsigned char* table
+);
 
-const uint8_t g_Target[8] = { 0x16, 0x6E, 0x0B, 0x6C, 0x13, 0x02, 0x6D, 0x6F };
+static volatile int g_state = 0;
 
-#define NO_INLINE __declspec(noinline)
+static const unsigned char g_table[8] = {
+    0x08, 0x08, 0x08, 0x08,
+    0x08, 0x08, 0x08, 0x08
+};
 
-NO_INLINE int CheckEnvironment() {
-    if (IsDebuggerPresent()) {
+__declspec(noinline)
+int sub_140001500(void)
+{
+    if (IsDebuggerPresent())
         return 1;
-    }
+
     return 0;
 }
 
-NO_INLINE const uint8_t* GetKeyOrContext(int mode) {
-    static const uint8_t kTable[] = { 0x55, 0xAA, 0x33, 0xCC };
-    if (mode == 0) {
-        return g_Target;
-    }
-    return kTable;
+__declspec(noinline)
+const unsigned char* sub_140001600(int selector)
+{
+    if (selector == 0)
+        return g_table;
+
+    return NULL;
 }
 
-NO_INLINE int VerifySerialCore(const char* input, const uint8_t* target) {
-    if (strlen(input) != 8) {
+__declspec(noinline)
+int sub_140001710(
+    const unsigned char* input,
+    const unsigned char* table)
+{
+    if (!input || !table)
         return 0;
-    }
-    for (int i = 0; i < 8; ++i) {
-        uint8_t transformed = (static_cast<uint8_t>(input[i]) ^ 0x5A) + i;
-        if (transformed != target[i]) {
+
+    for (int i = 0; i < 8; i++)
+    {
+        unsigned char value = input[i];
+
+        if (value == 0)
             return 0;
-        }
+
+        value ^= 0x5A;
+        value = (unsigned char)(value + i);
+
+        if (value != table[i])
+            return 0;
     }
+
     return 1;
 }
 
-NO_INLINE int CheckSerialFlattened(const char* serial) {
-    int result = 0;
-    const uint8_t* contextPtr = nullptr;
+__declspec(noinline)
+int sub_140001700(
+    const unsigned char* input,
+    const unsigned char* table)
+{
+    CHECK_FN fn = sub_140001710;
 
-    if (CheckEnvironment() != 0) {
+    return fn(input, table);
+}
+
+__declspec(noinline)
+int sub_140001200(const unsigned char* input)
+{
+    if (sub_140001500())
         return 0;
-    }
 
-    if (g_InitFlag == 0) {
-        g_State = 1;
-    }
-    else {
-        g_State = 2;
-    }
+    g_state = 1;
 
-    while (true) {
-        switch (g_State) {
-        case 1: {
-            contextPtr = GetKeyOrContext(0);
-            int ok = VerifySerialCore(serial, contextPtr);
-            if (ok == 0) {
-                g_State = 2;
+    while (1)
+    {
+        switch (g_state)
+        {
+        case 1:
+        {
+            const unsigned char* table =
+                sub_140001600(0);
+
+            if (!table)
+            {
+                g_state = 3;
+                break;
             }
-            else {
-                result = 1;
-                g_State = 99;
-            }
+
+            int result = sub_140001700(input, table);
+
+            if (result)
+                g_state = 2;
+            else
+                g_state = 3;
+
             break;
         }
-        case 2: {
-            result = 0;
-            g_State = 99;
-            break;
-        }
-        default: {
-            if (g_State == 99) {
-                return result;
-            }
+
+        case 2:
+            return 1;
+
+        case 3:
             return 0;
-        }
+
+        default:
+            return 0;
         }
     }
 }
 
-int main() {
-    char buffer[64] = { 0 };
+int main(void)
+{
+    char serial[64] = { 0 };
 
     printf("Serial: ");
-    if (scanf_s("%63s", buffer, (unsigned)_countof(buffer)) <= 0) {
+
+    if (scanf_s("%63s", serial, (unsigned)sizeof(serial)) != 1)
         return 0;
-    }
 
-    typedef int (*CheckFuncPtr)(const char*);
-    volatile CheckFuncPtr pCheck = &CheckSerialFlattened;
-
-    int isValid = pCheck(buffer);
-
-    if (isValid != 0) {
+    if (sub_140001200((const unsigned char*)serial))
         puts("Correct!");
-    }
-    else {
+    else
         puts("Wrong!");
-    }
 
     return 0;
 }
 ```
+
+我说白了这东西属实是让人两眼一黑。
+
+![屏幕截图 2026-12-17 191356](./../img/posts/ida_dbg/屏幕截图 2026-12-17 191356.png)
+
+这是典型的 “状态机化 / 控制流扁平化”
+
+
 
 *正在加载中......* 😀
 
