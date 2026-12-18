@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-17
+date: 2026-12-18
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -314,9 +314,9 @@ int main() {
 
 主函数是**接收输入和输出**，`check_flag` 是**加密及验证**。
 
-加密：\[ ((input[i]\oplus 0x5A)+i)\bmod 256=0x08 \]
+加密：$((input[i]\oplus 0x5A)+i)\bmod 256=0x08$
 
-解密：\[ input[i]=((0x08-i)\bmod256)\oplus0x5A \]
+解密：$input[i]=((0x08-i)\bmod256)\oplus0x5A$
 
 不过这里有两个缺陷，也是刻意如此设计。因为这些东西伪代码是不会显示出来的。这也是为什么伪代码只看逻辑的原因，因为**伪代码不可信**。
 
@@ -344,7 +344,7 @@ lea     rcx, a63s       ; "%63s"
 
 ---
 
-### L2 -- 控制流混淆 + 间接调用
+### L2 -- 控制流混淆 1
 
 ```cpp
 #include <stdio.h>
@@ -483,7 +483,225 @@ int main(void)
 
 ![屏幕截图 2026-12-17 191356](./../img/posts/ida_dbg/屏幕截图 2026-12-17 191356.png)
 
-这是典型的 “状态机化 / 控制流扁平化”
+这是典型的 “状态机化 / 控制流扁平化”。平时遇到这种东西交给 deflat 就可以了。不过这是一个简单的程序，所以理解一下还是有必要的。
+
+修复就是把**状态分发器**变成**线性顺序**。
+
+代码原意：如果没有调试则进入状态分发器，初始状态为 1，如果 `sub_140001700` 执行成功则状态更新为 2，失败则更新为 3。
+
+线性顺序：如果没有调试则执行 `sub_140001700`，若成功返回 1，失败返回 0。
+
+这里其实还包括 **状态追踪**、**间接跳转** 等。
+
+比如：
+
+```asm
+mov eax, [g_state]
+xor eax, 5Ah
+cmp eax, 5Bh
+jz  loc_A
+
+cmp eax, 59h
+jz  loc_B
+
+jmp loc_C
+```
+
+**状态追踪**：进入 `loc_c` 需要找到原始的状态值。
+
+```asm
+mov eax, [g_state]
+jmp qword ptr [table+rax*8]
+```
+
+**间接跳转**：需要恢复跳转表、计算目标地址。
+
+---
+
+### L2 -- 控制流混淆 2
+
+```cpp
+#include <stdio.h>
+#include <Windows.h>
+#include <stdint.h>
+#include <intrin.h>
+
+#pragma intrinsic(_rotl)
+
+typedef int (*CHECK_FN)(
+    const unsigned char*,
+    const unsigned char*,
+    unsigned int
+);
+
+static volatile unsigned int g_state = 0;
+static volatile unsigned int g_substate = 0;
+static volatile unsigned int g_counter = 0;
+
+static const unsigned char g_table[12] = {
+    0x31, 0x72, 0x19, 0xA4,
+    0x55, 0x20, 0x81, 0x43,
+    0x92, 0x17, 0x64, 0xB0
+};
+
+static const unsigned char g_mask[12] = {
+    0x5A, 0x13, 0xC7, 0x29,
+    0x81, 0x44, 0x36, 0xF0,
+    0x72, 0xA1, 0x08, 0xD3
+};
+
+__declspec(noinline)
+unsigned int sub_140001500(void)
+{
+    unsigned int result = 0;
+
+    if (IsDebuggerPresent())
+        result |= 1;
+
+    if (CheckRemoteDebuggerPresent(
+        GetCurrentProcess(),
+        (PBOOL)&result))
+        result |= 2;
+
+    return result & 3;
+}
+
+__declspec(noinline)
+unsigned int sub_140001600(unsigned int value)
+{
+    value ^= 0x5A17;
+    value = _rotl(value, 7);
+    value += 0x1937;
+
+    return value;
+}
+
+__declspec(noinline)
+int sub_140001710(
+    const unsigned char* input,
+    const unsigned char* table,
+    unsigned int seed)
+{
+    if (!input || !table)
+        return 0;
+
+    unsigned int state = seed;
+
+    for (unsigned int i = 0; i < 12; i++)
+    {
+        unsigned char value = input[i];
+
+        if (value == 0)
+            return 0;
+
+        value ^= g_mask[i];
+
+        state = _rotl(state, 3);
+        state += (unsigned int)(value ^ i);
+
+        unsigned char expected =
+            (unsigned char)(table[i] ^ (state & 0xFF));
+
+        if (expected != (unsigned char)(value + i))
+            return 0;
+    }
+
+    return input[12] == 0;
+}
+
+__declspec(noinline)
+int sub_140001700(
+    const unsigned char* input,
+    const unsigned char* table,
+    unsigned int seed)
+{
+    CHECK_FN fn = sub_140001710;
+
+    return fn(input, table, seed);
+}
+
+__declspec(noinline)
+unsigned int sub_140001800(unsigned int value)
+{
+    value ^= 0xA53C;
+    value = _rotl(value, 5);
+    value += 0x2719;
+
+    return value;
+}
+
+__declspec(noinline)
+int sub_140001200(const unsigned char* input)
+{
+    unsigned int anti = sub_140001500();
+
+    if (anti)
+    {
+        g_state = 0xDEAD;
+        return 0;
+    }
+
+    g_state = 0x11;
+    g_substate = 0x20;
+    g_counter = 0;
+
+    while (1)
+    {
+        switch (g_state)
+        {
+        case 0x11:
+        {
+            g_substate ^= 0x37;
+            g_state = sub_140001600(g_substate) & 0xFF;
+            break;
+        }
+
+        case 0xA7:
+        {
+            unsigned int seed =
+                sub_140001800(g_counter + 0x1234);
+
+            int result = sub_140001700(
+                input,
+                g_table,
+                seed
+            );
+
+            g_state = result ? 0xB2 : 0xC3;
+            break;
+        }
+
+        case 0xB2:
+            return 1;
+
+        case 0xC3:
+            return 0;
+
+        default:
+            g_state = 0xA7;
+            break;
+        }
+    }
+}
+
+int main(void)
+{
+    unsigned char input[64] = { 0 };
+
+    printf("Enter serial: ");
+
+    if (scanf_s("%63s", (char*)input,
+        (unsigned int)sizeof(input)) != 1)
+        return 0;
+
+    if (sub_140001200(input))
+        puts("Correct!");
+    else
+        puts("Wrong!");
+
+    return 0;
+}
+```
 
 
 
