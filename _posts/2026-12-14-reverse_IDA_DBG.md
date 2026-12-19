@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-18
+date: 2026-12-19
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -703,7 +703,269 @@ int main(void)
 }
 ```
 
+这次重点加入了**间接跳转、运行时状态计算、反调试分支和间接函数调用**。
 
+- **1. 定位核心函数**（IDA 分析完毕就是状态机所在函数）；
+- **2. 定位状态变量**（g_state）；
+- **3. 恢复状态映射**（57005 触发反调试；17 初始；167 循环初始；178 成功；195 失败）；
+- **4. 建立控制流图**（先检验调试，然后检验，再对输出进行加密算法，最后检验）；
+- **5. 设置动态断点**（偏移 0x1465 输入，偏移 0x100E 反调试，偏移 0x1210 核心算法）；
+- **6. 动态验证**
+- **7. 追踪核心算法**（步步跟随写原算法再写逆向还原算法）
+
+基本就是先静态分析算法，如果程序是非常大的状态编码分析就交给 deflat，然后再动态调试，标出断点，反复执行试错，最后跟进算法。一定要动态调试，这非常重要。
+
+在偏移 0x100E 处将 RAX 的值改为 0，再传入偏移地址进行对比就不会被调走。这是最简单的反调试绕过。所以接下来进入反调试对抗。
+
+---
+
+### L3 -- 反调试对抗
+
+```cpp
+#include <Windows.h>
+#include <winternl.h>
+#include <intrin.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#pragma intrinsic(__rdtsc)
+#pragma intrinsic(__readgsqword)
+
+typedef LONG(NTAPI* NtQueryInformationProcess_t)(
+    HANDLE,
+    ULONG,
+    PVOID,
+    ULONG,
+    PULONG
+);
+
+static const unsigned char g_mask[12] = {
+    0x5A, 0x13, 0xC7, 0x29,
+    0x81, 0x44, 0x36, 0xF0,
+    0x72, 0xA1, 0x08, 0xD3
+};
+
+static const unsigned char g_expected[12] = {
+    0x08, 0x57, 0x93, 0x6F,
+    0xD7, 0x1C, 0x85, 0xC5,
+    0x3D, 0x99, 0x44, 0xEB
+};
+
+__declspec(noinline)
+bool guard_api()
+{
+    if (IsDebuggerPresent())
+        return true;
+
+    BOOL remote = FALSE;
+
+    if (CheckRemoteDebuggerPresent(
+        GetCurrentProcess(), &remote))
+    {
+        if (remote)
+            return true;
+    }
+
+    return false;
+}
+
+__declspec(noinline)
+bool guard_peb()
+{
+#ifdef _M_X64
+    unsigned char* peb =
+        reinterpret_cast<unsigned char*>(
+            __readgsqword(0x60)
+        );
+
+    if (peb[2] != 0)
+        return true;
+
+    ULONG ntGlobalFlag =
+        *reinterpret_cast<volatile ULONG*>(
+            peb + 0xBC
+        );
+
+    if (ntGlobalFlag & 0x70)
+        return true;
+#endif
+
+    return false;
+}
+
+__declspec(noinline)
+bool guard_native()
+{
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+
+    if (!ntdll)
+        return false;
+
+    auto NtQueryInformationProcess =
+        reinterpret_cast<NtQueryInformationProcess_t>(
+            GetProcAddress(
+                ntdll,
+                "NtQueryInformationProcess"
+            )
+        );
+
+    if (!NtQueryInformationProcess)
+        return false;
+
+    ULONG_PTR debugPort = 0;
+
+    LONG status = NtQueryInformationProcess(
+        GetCurrentProcess(),
+        7,
+        &debugPort,
+        sizeof(debugPort),
+        nullptr
+    );
+
+    if (status >= 0 && debugPort != 0)
+        return true;
+
+    ULONG debugFlags = 1;
+
+    status = NtQueryInformationProcess(
+        GetCurrentProcess(),
+        0x1F,
+        &debugFlags,
+        sizeof(debugFlags),
+        nullptr
+    );
+
+    if (status >= 0 && debugFlags == 0)
+        return true;
+
+    HANDLE debugObject = nullptr;
+
+    status = NtQueryInformationProcess(
+        GetCurrentProcess(),
+        0x1E,
+        &debugObject,
+        sizeof(debugObject),
+        nullptr
+    );
+
+    if (status >= 0 && debugObject != nullptr)
+    {
+        CloseHandle(debugObject);
+        return true;
+    }
+
+    return false;
+}
+
+__declspec(noinline)
+bool guard_timing()
+{
+    volatile unsigned int value = 0;
+
+    unsigned __int64 start = __rdtsc();
+
+    for (volatile unsigned int i = 0; i < 10000; i++)
+    {
+        value += (i ^ 0x5A);
+    }
+
+    unsigned __int64 end = __rdtsc();
+
+    if (end - start > 50000000ULL)
+        return true;
+
+    return false;
+}
+
+__declspec(noinline)
+bool sub_140001710(
+    const unsigned char* input)
+{
+    if (!input)
+        return false;
+
+    if (guard_native())
+        return false;
+
+    for (unsigned int i = 0; i < 12; i++)
+    {
+        unsigned char value = input[i];
+
+        if (value == 0)
+            return false;
+
+        value ^= g_mask[i];
+
+        value = static_cast<unsigned char>(
+            value + i
+        );
+
+        if (value != g_expected[i])
+            return false;
+
+        if (i == 5)
+        {
+            if (guard_timing())
+                return false;
+        }
+    }
+
+    return input[12] == 0;
+}
+
+__declspec(noinline)
+bool sub_140001700(
+    const unsigned char* input)
+{
+    using CHECK_FN =
+        bool(*)(const unsigned char*);
+
+    CHECK_FN fn = sub_140001710;
+
+    return fn(input);
+}
+
+int main()
+{
+    unsigned char input[64] = {};
+
+    printf("Enter serial: ");
+
+    if (scanf_s(
+        "%63s",
+        reinterpret_cast<char*>(input),
+        static_cast<unsigned int>(sizeof(input))
+    ) != 1)
+    {
+        return 0;
+    }
+
+    if (guard_api())
+    {
+        puts("Environment rejected.");
+        return 0;
+    }
+
+    if (guard_peb())
+    {
+        puts("Environment rejected.");
+        return 0;
+    }
+
+    if (sub_140001700(input))
+        puts("Correct!");
+    else
+        puts("Wrong!");
+
+    return 0;
+}
+
+```
+
+**不要把所有反调试检测都当成同一种东西。** API 检测、PEB 检测、Native API 检测、时间检测，它们的证据和绕过思路并不一样。
+
+这次目标不是找到算法并做破解，而是调试时绕过重重反调试最后完整退出即宣布胜利。
 
 *正在加载中......* 😀
 
