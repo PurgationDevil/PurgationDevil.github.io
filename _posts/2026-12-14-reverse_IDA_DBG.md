@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-19
+date: 2026-12-20
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -723,249 +723,176 @@ int main(void)
 
 ```cpp
 #include <Windows.h>
-#include <winternl.h>
 #include <intrin.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
-#pragma intrinsic(__rdtsc)
 #pragma intrinsic(__readgsqword)
 
-typedef LONG(NTAPI* NtQueryInformationProcess_t)(
-    HANDLE,
-    ULONG,
-    PVOID,
-    ULONG,
-    PULONG
-);
+static uint32_t g_debug_score = 0;
+static uint32_t g_result = 0;
 
-static const unsigned char g_mask[12] = {
-    0x5A, 0x13, 0xC7, 0x29,
-    0x81, 0x44, 0x36, 0xF0,
-    0x72, 0xA1, 0x08, 0xD3
-};
+static const uint32_t g_expected = 0x52FDCED0;
 
-static const unsigned char g_expected[12] = {
-    0x08, 0x57, 0x93, 0x6F,
-    0xD7, 0x1C, 0x85, 0xC5,
-    0x3D, 0x99, 0x44, 0xEB
-};
-
-__declspec(noinline)
-bool guard_api()
+static uint32_t detect_api()
 {
-    if (IsDebuggerPresent())
-        return true;
+    uint32_t result = 0;
 
-    BOOL remote = FALSE;
+    if (IsDebuggerPresent())
+        result |= 0x01;
+
+    BOOL remote_debugger = FALSE;
 
     if (CheckRemoteDebuggerPresent(
-        GetCurrentProcess(), &remote))
+        GetCurrentProcess(),
+        &remote_debugger))
     {
-        if (remote)
-            return true;
+        if (remote_debugger)
+            result |= 0x02;
     }
 
-    return false;
+    return result;
 }
 
-__declspec(noinline)
-bool guard_peb()
+static uint32_t detect_peb()
 {
-#ifdef _M_X64
+#ifdef _WIN64
     unsigned char* peb =
         reinterpret_cast<unsigned char*>(
-            __readgsqword(0x60)
-        );
+            __readgsqword(0x60));
 
-    if (peb[2] != 0)
-        return true;
-
-    ULONG ntGlobalFlag =
-        *reinterpret_cast<volatile ULONG*>(
-            peb + 0xBC
-        );
-
-    if (ntGlobalFlag & 0x70)
-        return true;
+    return peb[2] ? 0x04 : 0;
+#else
+    return 0;
 #endif
-
-    return false;
 }
 
-__declspec(noinline)
-bool guard_native()
+static uint32_t collect_debug_info()
 {
-    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    uint32_t score = 0;
 
-    if (!ntdll)
-        return false;
+    score |= detect_api();
+    score |= detect_peb();
 
-    auto NtQueryInformationProcess =
-        reinterpret_cast<NtQueryInformationProcess_t>(
-            GetProcAddress(
-                ntdll,
-                "NtQueryInformationProcess"
-            )
-        );
-
-    if (!NtQueryInformationProcess)
-        return false;
-
-    ULONG_PTR debugPort = 0;
-
-    LONG status = NtQueryInformationProcess(
-        GetCurrentProcess(),
-        7,
-        &debugPort,
-        sizeof(debugPort),
-        nullptr
-    );
-
-    if (status >= 0 && debugPort != 0)
-        return true;
-
-    ULONG debugFlags = 1;
-
-    status = NtQueryInformationProcess(
-        GetCurrentProcess(),
-        0x1F,
-        &debugFlags,
-        sizeof(debugFlags),
-        nullptr
-    );
-
-    if (status >= 0 && debugFlags == 0)
-        return true;
-
-    HANDLE debugObject = nullptr;
-
-    status = NtQueryInformationProcess(
-        GetCurrentProcess(),
-        0x1E,
-        &debugObject,
-        sizeof(debugObject),
-        nullptr
-    );
-
-    if (status >= 0 && debugObject != nullptr)
-    {
-        CloseHandle(debugObject);
-        return true;
-    }
-
-    return false;
+    return score;
 }
 
-__declspec(noinline)
-bool guard_timing()
+static void calculate_hash(
+    const char* input,
+    uint32_t seed,
+    uint32_t* result)
 {
-    volatile unsigned int value = 0;
+    unsigned int length =
+        static_cast<unsigned int>(strlen(input));
 
-    unsigned __int64 start = __rdtsc();
+    unsigned char work[8] = {};
 
-    for (volatile unsigned int i = 0; i < 10000; i++)
+    uint32_t accumulator = 0x31415926 ^ seed;
+
+    for (unsigned int i = 0; i < length; ++i)
     {
-        value += (i ^ 0x5A);
-    }
+        unsigned char ch =
+            static_cast<unsigned char>(input[i]);
 
-    unsigned __int64 end = __rdtsc();
+        accumulator ^= (ch + i) * 0x45D9F3B;
 
-    if (end - start > 50000000ULL)
-        return true;
+        accumulator = (accumulator << 7) |
+            (accumulator >> 25);
 
-    return false;
-}
+        if (i == 2)
+        {
+            if (IsDebuggerPresent())
+                accumulator ^= 0xA17C39E5;
+        }
 
-__declspec(noinline)
-bool sub_140001710(
-    const unsigned char* input)
-{
-    if (!input)
-        return false;
-
-    if (guard_native())
-        return false;
-
-    for (unsigned int i = 0; i < 12; i++)
-    {
-        unsigned char value = input[i];
-
-        if (value == 0)
-            return false;
-
-        value ^= g_mask[i];
-
-        value = static_cast<unsigned char>(
-            value + i
-        );
-
-        if (value != g_expected[i])
-            return false;
-
+#ifdef _WIN64
         if (i == 5)
         {
-            if (guard_timing())
-                return false;
+            unsigned char* peb =
+                reinterpret_cast<unsigned char*>(
+                    __readgsqword(0x60));
+
+            if (peb[2])
+                work[1] ^= 0x6D;
         }
+#endif
+
+        if (i == 8)
+        {
+            LARGE_INTEGER a{}, b{};
+
+            QueryPerformanceCounter(&a);
+
+            volatile unsigned int noise = 0;
+
+            for (unsigned int j = 0; j < 10000; ++j)
+                noise += j ^ (j >> 2);
+
+            QueryPerformanceCounter(&b);
+
+            if ((b.QuadPart - a.QuadPart) > 1000)
+                work[3] ^= 0x39;
+        }
+
+        work[i % 8] ^= static_cast<unsigned char>(
+            accumulator >> ((i % 4) * 8));
     }
 
-    return input[12] == 0;
+    for (unsigned int i = 0; i < 8; ++i)
+    {
+        accumulator ^= work[i];
+        accumulator = (accumulator << 3) |
+            (accumulator >> 29);
+    }
+
+    *result = accumulator;
 }
 
-__declspec(noinline)
-bool sub_140001700(
-    const unsigned char* input)
+static bool validate(const char* input)
 {
-    using CHECK_FN =
-        bool(*)(const unsigned char*);
+    uint32_t seed =
+        0x811C9DC5 ^ (g_debug_score * 0x13579BDF);
 
-    CHECK_FN fn = sub_140001710;
+    calculate_hash(input, seed, &g_result);
 
-    return fn(input);
+    return g_result == g_expected;
 }
 
 int main()
 {
-    unsigned char input[64] = {};
+    char input[64] = {};
 
-    printf("Enter serial: ");
+    printf("Input serial: ");
 
-    if (scanf_s(
-        "%63s",
-        reinterpret_cast<char*>(input),
-        static_cast<unsigned int>(sizeof(input))
-    ) != 1)
+    if (scanf_s("%63s", input,
+        static_cast<unsigned int>(sizeof(input))) != 1)
     {
         return 0;
     }
 
-    if (guard_api())
-    {
-        puts("Environment rejected.");
-        return 0;
-    }
+    g_debug_score = collect_debug_info();
 
-    if (guard_peb())
-    {
-        puts("Environment rejected.");
-        return 0;
-    }
+    bool success = validate(input);
 
-    if (sub_140001700(input))
-        puts("Correct!");
+    if (success)
+        printf("Validation successful!\n");
     else
-        puts("Wrong!");
+        printf("Validation failed!\n");
 
     return 0;
 }
-
 ```
 
 **不要把所有反调试检测都当成同一种东西。** API 检测、PEB 检测、Native API 检测、时间检测，它们的证据和绕过思路并不一样。
 
-这次目标不是找到算法并做破解，而是调试时绕过重重反调试最后完整退出即宣布胜利。
+这次目标不是找到算法并做破解，而是调试时绕过反调试最后完整退出即宣布胜利。
+
+这次程序并非改返回值或改路径就可以通过。
+
+程序很短，应该不难看出来，有两次反调试检测。这两次检测都不能直接 nop。其中 `collect_debug_info` 逻辑清晰且很好改，无论是改 `if` 返回值还是直接修改 0 / 4 都可行。
+
+第二次检测非常复杂，这还是知道有反调试的前提下，如果贸然调试必定会被绕得一头雾水。这也是静态分析的必要性。
 
 *正在加载中......* 😀
 
