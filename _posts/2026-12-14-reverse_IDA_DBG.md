@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-20
+date: 2026-12-21
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -266,6 +266,8 @@ retn
 
 ## 实战
 
+*怎样做会毁掉一个人？*
+
 ### L1 -- 无符号普通 PE
 
 ```cpp
@@ -345,6 +347,8 @@ lea     rcx, a63s       ; "%63s"
 ---
 
 ### L2 -- 控制流混淆 1
+
+*你在思考吗？你跟着动手做了吗？你在看文章解析前自己分析了吗？*
 
 ```cpp
 #include <stdio.h>
@@ -519,6 +523,8 @@ jmp qword ptr [table+rax*8]
 ---
 
 ### L2 -- 控制流混淆 2
+
+*毁掉一个人很简单，只需要在祂每次思考前告诉他答案。*
 
 ```cpp
 #include <stdio.h>
@@ -721,6 +727,8 @@ int main(void)
 
 ### L3 -- 反调试对抗
 
+*一定要自己一遍遍地动态调试。*
+
 ```cpp
 #include <Windows.h>
 #include <intrin.h>
@@ -890,9 +898,127 @@ int main()
 
 这次程序并非改返回值或改路径就可以通过。
 
-程序很短，应该不难看出来，有两次反调试检测。这两次检测都不能直接 nop。其中 `collect_debug_info` 逻辑清晰且很好改，无论是改 `if` 返回值还是直接修改 0 / 4 都可行。
+程序很短，应该不难看出来，两个部分、三种反调试检测。这三次检测都不能直接 `nop`。其中 `collect_debug_info` 逻辑清晰且很好改，无论是改 `if` 返回值还是直接修改 rcx 为 0  都可行。
 
-第二次检测非常复杂，这还是知道有反调试的前提下，如果贸然调试必定会被绕得一头雾水。这也是静态分析的必要性。
+第二段检测非常复杂，这还是知道有反调试的前提下，如果贸然调试必定会被绕得一头雾水。这也是静态分析的必要性。在伪C的情况下看这一段的逻辑：当 i 等于 2、5、8 的时候要检测，这个时候如果**绕过条件检测**，或者让这些检测**变成非反调试的状态值**就可以达成绕过检测。
+
+具体流程：
+
+- 输入 input；
+- 计算 seed；
+- 初始化 accumulator；
+- 逐字符处理：
+    - XOR 字符及索引；
+    - 乘法混合；
+    - 循环移位；
+    - 反调试检测：
+        - 修改 accumulator；
+        - 修改 work[]；
+- work[] 汇总反馈
+- 写入 g_result
+- 与 g_expected 比较
+
+这道题是哈希值检验，并没有原文密文一说，所以没有正确答案，甚至需要爆破，所以这道题能在调试过程中能绕过反调试就可以了。CTF 不会考这种没有固定答案的题，未来遇到交给 AI 就可以了。
+
+---
+
+### 反反汇编与花指令 1
+
+*运行时的程序永远是对的，但运行的是它运行的；而 IDA 只是一个自动化的工具，不是万能的。*
+
+由于 VS2022 不支持传统的 `__asm` 内联汇编。所以如果要精确控制 x64 指令，可以单独编写 MASM `.asm` 文件，再与 C++ 项目链接。（人话：两个文件生成一个 EXE，但需要额外配置）
+
+![屏幕截图 2026-12-21 194419](./../img/posts/ida_dbg/屏幕截图 2026-12-21 194419.png)
+
+首先再生成一个 `.asm` 文件。
+
+在「解决方案资源管理器」里，**开启项目的 MASM 构建自定义**：**右键点击项目名** -> **生成依赖项** -> **生成自定义** -> 勾选 **`masm (.targets, .props)`** -> 确定。
+
+在「解决方案资源管理器」里，**右键点击 `.asm` 文件** -> **属性** -> 在「常规」-> **项类型** 的下拉菜单中选择 **`Microsoft Macro Assembler`** -> 确定。
+
+![屏幕截图 2026-12-21 192610](./../img/posts/ida_dbg/屏幕截图 2026-12-21 192610.png)
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+#include <cstdint>
+
+extern "C" int ObfuscatedCheck(uint32_t input);
+
+static uint32_t transform(uint32_t x)
+{
+    x ^= 0x13579BDF;
+    x = (x << 5) | (x >> 27);
+    x += 0x2468ACE0;
+    return x;
+}
+
+int main()
+{
+    uint32_t input = 0;
+    printf("Input number: ");
+
+    if (scanf_s("%u", &input) != 1)
+        return 0;
+
+    uint32_t value = transform(input);
+
+    int result = ObfuscatedCheck(value);
+
+    if (result == 1)
+        printf("Check passed.\n");
+    else
+        printf("Check failed.\n");
+
+    return 0;
+}
+```
+
+```asm
+.code
+
+PUBLIC ObfuscatedCheck
+
+ObfuscatedCheck PROC
+
+    mov     rax, rcx
+    xor     eax, 0A5A5A5A5h
+    rol     eax, 7
+    jmp     short real_code
+    db      0E8h
+    db      90h
+    db      90h
+    db      90h
+    db      90h
+    db      0C3h
+
+real_code:
+
+    xor     eax, 013579BDFh
+    add     eax, 02468ACE0h
+    cmp     eax, 012345678h
+    jne     failed
+    mov     eax, 1
+    ret
+
+failed:
+
+    xor     eax, eax
+    ret
+
+ObfuscatedCheck ENDP
+
+END
+```
+
+这次我们仅做观察不深入分析。
+
+重点观察：
+
+- IDA 如何处理偏移 0x12AD 的代码？
+- 如果把光标放在 `db` 区域中间，按 `C` 转换成代码，会出现什么？
+- 在 `ObfuscatedCheck` 入口下断点，单步执行到 `jmp`，观察 RIP 的变化，确认 `db` 区域是否真的执行。
+- 在有干扰的情况下，静态分析和动态执行的结果有什么区别？
 
 *正在加载中......* 😀
 
