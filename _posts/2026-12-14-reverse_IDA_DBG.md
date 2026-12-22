@@ -922,9 +922,11 @@ int main()
 
 ---
 
-### L4 -- 反反汇编与花指令 1
+### L4 -- 反反汇编与花指令
 
 *运行时的程序永远是对的，但运行的是它运行的；而 IDA 只是一个自动化的工具，不是万能的。*
+
+####  指令边界欺骗
 
 由于 VS2022 不支持传统的 `__asm` 内联汇编。所以如果要精确控制 x64 指令，可以单独编写 MASM `.asm` 文件，再与 C++ 项目链接。（人话：两个文件生成一个 EXE，但需要额外配置）
 
@@ -1027,9 +1029,74 @@ IDA 会识别出偏移 0x12AD 可能有误所以当作数据处理。如果强�
 
 **错误解码不只是让 IDA 看不懂，也可能让程序进入完全错误的执行路径。**🧐
 
+![屏幕截图 2026-12-22 181933](./../img/posts/ida_dbg/屏幕截图 2026-12-22 181933.png)
+
+这是报错时的情形。可以看到：`Access Violation`（访问冲突），此时的 `RIP` 寄存器已经是指向不存在的虚拟地址了，而且报错位置也是跳转后的位置。
+
+地址计算（不重要）：
+
+原始公式：$Target=RIP_{\text{next}}+\operatorname{SignExtend}(rel32)$
+
+CALL 指令位于：0x00007FF6AA0812AD
+
+RIP_next：0x00007FF6AA0812B2
+
+机器码：E8 90 90 90 90
+
+目标地址：0x00007FF63A98A342
+
+带入得到：rel32 = -0x6F6F6F70
+
+0x90909090 按照 int32_t 解释就是 -0x6F6F6F70
+
 ---
 
-### L4 -- 反反汇编与花指令 2
+#### 重叠指令
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+#include <cstdint>
+
+extern "C" int OverlapCheck(uint32_t input);
+
+int main()
+{
+    uint32_t input = 0;
+    printf("Input number: ");
+
+    if (scanf_s("%u", &input) != 1)
+        return 0;
+
+    int result = OverlapCheck(input);
+
+    if (result == 1)
+        printf("Check passed.\n");
+    else
+        printf("Check failed.\n");
+
+    return 0;
+}
+```
+
+```asm
+.code
+PUBLIC OverlapCheck
+
+OverlapCheck PROC
+
+    mov eax, ecx
+    jmp short overlap_bytes + 2
+
+overlap_bytes:
+
+    db 066h, 0B8h
+    db 0B8h, 01h, 00h, 00h, 00h
+    ret
+
+OverlapCheck ENDP
+END
+```
 
 *正在加载中......* 😀
 
