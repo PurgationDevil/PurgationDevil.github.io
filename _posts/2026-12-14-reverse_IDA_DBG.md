@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-22
+date: 2026-12-23
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -266,9 +266,9 @@ retn
 
 ## 实战
 
-*怎样做会毁掉一个人？*
-
 ### L1 -- 无符号普通 PE
+
+*怎样做会毁掉一个人？*
 
 ```cpp
 #include <stdio.h>
@@ -926,7 +926,9 @@ int main()
 
 *运行时的程序永远是对的，但运行的是它运行的；而 IDA 只是一个自动化的工具，不是万能的。*
 
-####  指令边界欺骗
+####  1. 指令边界欺骗
+
+*有的时候即使 IDA 报错了也不影响分析，这就要看题的难度了。*
 
 由于 VS2022 不支持传统的 `__asm` 内联汇编。所以如果要精确控制 x64 指令，可以单独编写 MASM `.asm` 文件，再与 C++ 项目链接。（人话：两个文件生成一个 EXE，但需要额外配置）
 
@@ -1051,7 +1053,9 @@ RIP_next：0x00007FF6AA0812B2
 
 ---
 
-#### 重叠指令
+#### 2. 重叠指令
+
+*不是只有导航栏变红才有反反汇编。*
 
 ```cpp
 #include <Windows.h>
@@ -1097,6 +1101,212 @@ overlap_bytes:
 OverlapCheck ENDP
 END
 ```
+
+这一次 IDA 在 `OverlapCheck` 处直接崩溃了。在导航栏中看不见（不是大片红，那种是栈污染）。在伪 C 视图中会看见 `JUMPOUT`。
+
+![屏幕截图 2026-12-23 111050](./../img/posts/ida_dbg/屏幕截图 2026-12-23 111050.png)
+
+可以试着用 IDA 的调试器，在偏移 `0x1250` 下断点看看 IDA 如何处理。
+
+这次允许看源码。真正的重叠发生在这段：
+
+```asm
+overlap_bytes:
+    db 066h, 0B8h
+    db 0B8h, 01h, 00h, 00h, 00h
+    ret
+```
+
+**入口一：从起始地址开始**（x64dbg）
+
+```asm
+66 B8 B8 01       mov ax, 01B8h
+00 00             add byte ptr [rax], al
+00 C3             add bl, al
+```
+
+**入口二：从 起始地址+2 开始**
+
+```asm
+B8 01 00 00 00    mov eax, 1
+C3                ret
+```
+
+同一片字节，因为入口不同，CPU 得到了不同的指令划分。
+
+IDA 的问题在于静态分析需要识别指令边界和控制流关系。当跳转直接进入另一条指令的内部时，原有的反汇编边界就可能产生冲突，进而导致伪代码出现 `JUMPOUT`。
+
+换个更容易理解的说法：`jz short near ptr overlap_bytes+2` 本应该在 + 2 的位置**继续执行代码**，结果由于 IDA 是**静态分析**所以不得不**从头到尾分析**。所以发生错误。
+
+这不是程序执行异常，而是静态分析器难以将这段控制流整理成普通的结构化伪 C。
+
+| 概念         | 含义                                       |
+| ------------ | ------------------------------------------ |
+| 花指令       | 用无意义或误导性的指令干扰分析             |
+| 错误指令边界 | 从不正确的位置开始解码，导致指令解释不同   |
+| 重叠指令     | 同一片字节可以从不同入口解码成不同指令序列 |
+
+这道题可以改成：入口由条件分支决定；两条路径进入同一片重叠字节的不同位置；两条路径最终都能正常返回。这才是重叠指令最阴的地方。
+
+搞明白错误缘由，再让 IDA 重新识别就简单了。把光标停在 `mov ax, 1B8h` 上，按 `U` 还原为数据，这时候 `overlap_bytes+2` 会变成一个真实的虚拟地址。把光标移到这个虚拟地址上，按 `C` 这里就会瞬间变成干净的 `mov eax, 1` 和 `ret`。
+
+---
+
+#### 3. 不透明谓词
+
+*知道如何用真话骗人吗？*
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+#include <cstdint>
+
+extern "C" int OpaqueCheck(uint32_t input);
+
+int main()
+{
+    uint32_t input = 0;
+    printf("Input number: ");
+
+    if (scanf_s("%u", &input) != 1)
+        return 0;
+
+    int result = OpaqueCheck(input);
+
+    if (result == 1)
+        printf("Check passed.\n");
+    else
+        printf("Check failed.\n");
+
+    return 0;
+}
+```
+
+```asm
+.code
+
+PUBLIC OpaqueCheck
+
+OpaqueCheck PROC
+
+    mov eax, ecx
+    imul eax, ecx
+    and eax, 3
+    cmp eax, 2
+    je fake_path
+
+real_path:
+    mov eax, 1
+    ret
+
+fake_path:
+    mov eax, 0
+    ret
+
+OpaqueCheck ENDP
+
+END
+```
+
+线性汇编，没问题；图形汇编，没问题；伪 C，没问题。这是一个找问题的游戏。。。
+
+但是无论输入什么数字都是 `Check failed.`。
+
+- **谓词（Predicate）**：在编程和逻辑里，就是指一个判断**真 / 假的条件**。
+- **不透明（Opaque）**：相对于 “透明（一眼就能看穿）”，这里是指对**静态分析工具或逆向分析者**来说，这个条件像是被装进了一个不透明的盒子里。
+
+在这段代码里，就是 `cmp eax, 2` 配合 `je fake_path` 这个分支条件。
+
+表面上看，它用到了用户输入的参数 `ecx`，IDA 会觉得“这取决于运行时输入，所以 `real_path` 和 `fake_path` 都有可能执行”。
+
+但它真正暗含的意思是：**写代码的人提前在数学上算死了这个分支的真假（恒真或恒假），但故意把它伪装成一个依赖变量的动态判断，用来欺骗静态分析。**
+
+在数学上，任何整数的平方除以 4，余数**只可能是 0 或 1**，所以它**永远不可能等于 2**。
+
+这种数学方程判断可以交给 z3。
+
+因此 `je fake_path` 就是一个**恒假的不透明谓词**，`fake_path` 是一段永远不会被执行到的 “死代码”，但 IDA 反编译出来还是会老老实实地给你画出一个 `if ... else ...` 来干扰分析。
+
+这仅仅只是一个不透明谓词构造，如果数量足够多，老老实实地把假分支当成真逻辑去分析，甚至会导致路径爆炸。
+
+针对这些 “说真话的骗子” 代码，直接修改正确跳转并批量 `nop`（洁癖）。
+
+在实际的加壳或代码混淆里，花指令和不透明谓词往往是**打配合**的：先用**不透明谓词**制造一个 “看起来可能走、实际上永远不走” 的分支，然后在那个假分支里塞满**花指令**甚至非法字节。这样 IDA 顺着控制流去分析那个假分支时，就会直接被卡死或爆出一堆 `JUMPOUT`。
+
+---
+
+#### 4. 间接控制流 + 数据流干扰
+
+*逆向工程需要足够的耐心与细心。*
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+#include <cstdint>
+
+extern "C" int ObfuscatedFlow(uint32_t input);
+
+int main()
+{
+    uint32_t input = 0;
+    printf("Input number: ");
+
+    if (scanf_s("%u", &input) != 1)
+        return 0;
+
+    int result = ObfuscatedFlow(input);
+
+    if (result == 1)
+        printf("Check passed.\n");
+    else
+        printf("Check failed.\n");
+
+    return 0;
+}
+```
+
+```asm
+.code
+
+PUBLIC ObfuscatedFlow
+
+ObfuscatedFlow PROC
+
+    mov r11d, ecx
+    mov r10d, ecx
+    lea rax, even_path
+    lea rdx, odd_path
+    test ecx, 1
+    cmovne rax, rdx
+    jmp rax
+
+even_path:
+
+    xor r10d, 05A3C91E7h
+    xor r10d, 05A3C91E7h
+    jmp join_path
+
+odd_path:
+
+    add r10d, 12345678h
+    sub r10d, 12345678h
+    jmp join_path
+
+join_path:
+
+    cmp r10d, r11d
+    sete al
+    movzx eax, al
+    ret
+
+ObfuscatedFlow ENDP
+
+END
+```
+
+这次的跳转不再是写在脸上了，需要动态调试然后标记跳转。而此时的伪 C 已经几乎不可读。
+
+
 
 *正在加载中......* 😀
 
