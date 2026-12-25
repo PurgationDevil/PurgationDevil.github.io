@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-23
+date: 2026-12-25
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -1304,9 +1304,172 @@ ObfuscatedFlow ENDP
 END
 ```
 
-这次的跳转不再是写在脸上了，需要动态调试然后标记跳转。而此时的伪 C 已经几乎不可读。
+这次的跳转不再是写在脸上了，此时的伪 C 已经几乎不可读。如果想恢复伪 C，需要自己修复跳转逻辑。
 
+重头戏就在 `ObfuscatedFlow` 这个函数中。
 
+```asm
+lea     rax, even_path	;RAX = even_path 地址
+lea     rdx, odd_path	;RDX = odd_path 地址
+test    ecx, 1			;检查输入最低位
+cmovnz  rax, rdx		;如果 ZF=0，RAX=RDX
+jmp     rax				;跳转到 RAX 指向的位置
+```
+
+因此，概念上可以把它还原成：
+
+```asm
+test ecx, 1
+jz even_path
+jmp odd_path
+```
+
+其他 3 行全 `nop` 掉。所以最终的伪 C：
+
+```cpp
+__int64 __fastcall ObfuscatedFlow()
+{
+  return 1;
+}
+```
+
+这是正确的，如果是已确认无误后的汇编，可以选择永远相信 IDA。（仅逻辑）
+
+我们看看发生了什么。
+
+修改后：
+
+```
+test ecx, 1
+jnz odd_path
+jmp even_path
+```
+
+现在控制流变得非常明确，IDA 不再需要追踪寄存器中的代码地址，也不需要推断间接跳转目标，它可以直接恢复两个基本块之间的控制流关系。
+
+> 为什么伪 C 只剩下 return 1？
+
+因为后面两条路径分别做了：
+
+```asm
+; even_path
+xor r10d, 05A3C91E7h
+xor r10d, 05A3C91E7h
+
+; odd_path
+add r10d, 12345678h
+sub r10d, 12345678h
+```
+
+两组操作都恢复了 `r10d` 原值。
+
+而最开始：
+
+```asm
+mov r11d, ecx
+mov r10d, ecx
+```
+
+因此最终：
+
+```asm
+cmp r10d, r11d
+sete al
+movzx eax, al
+```
+
+比较结果永远相等，函数必然返回 1。
+
+所以 IDA 直接写 `return 1;` 在语义上完全正确。
+
+---
+
+#### 5. 动态计算跳转目标
+
+*高深度思考 90 分钟；放空大脑 20 分钟。这是大脑的理论最优效率。（放空大脑不包括玩游戏 / 刷视频）*
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+#include <cstdint>
+
+extern "C" int DynamicFlow(uint32_t input);
+
+int main()
+{
+    uint32_t input = 0;
+    printf("Input number: ");
+
+    if (scanf_s("%u", &input) != 1)
+        return 0;
+
+    int result = DynamicFlow(input);
+
+    if (result == 1)
+        printf("Check passed.\n");
+    else
+        printf("Check failed.\n");
+
+    return 0;
+}
+```
+
+```asm
+OPTION CASEMAP:NONE
+
+.data
+
+ALIGN 8
+target_table QWORD 0, 0
+
+.code
+
+PUBLIC DynamicFlow
+
+DynamicFlow PROC
+
+    mov r11d, ecx
+    mov r10d, ecx
+    lea rax, even_path
+    mov rdx, 05A5A5A5A5A5A5A5h
+    xor rax, rdx
+    lea rdx, target_table
+    mov QWORD PTR [rdx], rax
+    lea rax, odd_path
+    mov rdx, 05A5A5A5A5A5A5A5h
+    xor rax, rdx
+    lea rdx, target_table
+    mov QWORD PTR [rdx+8], rax
+    mov eax, ecx
+    and eax, 1
+    lea rdx, target_table
+    mov rax, QWORD PTR [rdx + rax*8]
+    xor rax, 05A5A5A5A5A5A5A5h
+    jmp rax
+
+even_path:
+
+    xor r10d, 013579BDFh
+    xor r10d, 013579BDFh
+    jmp join_path
+
+odd_path:
+
+    add r10d, 02468ACE0h
+    sub r10d, 02468ACE0h
+    jmp join_path
+
+join_path:
+
+    cmp r10d, r11d
+    sete al
+    movzx eax, al
+    ret
+
+DynamicFlow ENDP
+
+END
+```
 
 *正在加载中......* 😀
 
