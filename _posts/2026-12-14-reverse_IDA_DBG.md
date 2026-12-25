@@ -1108,7 +1108,7 @@ END
 
 可以试着用 IDA 的调试器，在偏移 `0x1250` 下断点看看 IDA 如何处理。
 
-这次允许看源码。真正的重叠发生在这段：
+反反汇编这里允许看源码。真正的重叠发生在这段：
 
 ```asm
 overlap_bytes:
@@ -1470,6 +1470,57 @@ DynamicFlow ENDP
 
 END
 ```
+
+这次的源代码照比上一个源代码没有多大的改动，不过这次静态分析会变得有一定的难度。
+
+伪 C 中，不再是不可读的，而是比较乱的，需要耐心理解。
+
+两次异或相同的数得到原数，加减各一次相同的数得原数。
+
+动态调试输入奇数 / 偶数最后都返回 1。
+
+自己再分析分析吧，没什么可写的。
+
+---
+
+### L5 -- 动态 API 解析
+
+
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+
+typedef BOOL(WINAPI* BeepFunc)(DWORD, DWORD);
+
+int main()
+{
+    HMODULE module = GetModuleHandleA("kernel32.dll");
+
+    if (!module)
+        return 0;
+
+    FARPROC address = GetProcAddress(module, "Beep");
+
+    if (!address)
+    {
+        printf("API resolution failed.\n");
+        return 0;
+    }
+
+    BeepFunc function = reinterpret_cast<BeepFunc>(address);
+
+    printf("API resolved: %p\n", address);
+
+    BOOL result = function(750, 300);
+
+    printf("Result: %d\n", result);
+
+    return 0;
+}
+```
+
+反反汇编与花指令先告一段落，所以暂时用不上汇编了，仅 cpp 生成就可以了。
 
 *正在加载中......* 😀
 
