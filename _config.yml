@@ -72,7 +72,7 @@ ga_domain:
 
 # Sidebar settings
 sidebar: true # whether or not using Sidebar.
-sidebar-about-description: "Web/逆向入门 | 努力学习呦~🥰"
+sidebar-about-description: "逆向初级 | web入门级"
 sidebar-avatar: https://github.com/PurgationDevil.png # use absolute URL, seeing it's used in both `/` and `/about/`
 
 # Featured Tags
