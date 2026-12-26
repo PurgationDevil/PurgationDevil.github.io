@@ -11,7 +11,7 @@ tags: [逆向工程]
 
 win 10 / 11 系统，Visual Studio 或 Visual Studio Code，IDA_Pro，x64dbg。
 
-本文章环境：win 11 系统，Visual Studio 2022，IDA_Pro 9.4 美化版，x64dbg。
+本文章环境：win 11 系统，Visual Studio 2022，IDA_Pro 9.4 美化版，x64dbg。（其他配置细节设置上可能会有差异）
 
 ---
 
@@ -131,7 +131,7 @@ LABEL_20:
 
 `main` 函数通常跟着 2~3 个参数，或者函数内部直接调用 `puts` / `printf`。
 
-汇编视图在 `mov     r8, rdi` （`main` 的第一个传入参数）这里下断点并步入 `main` 函数就会发现：传入了两个地址和一个 “1”。
+汇编视图在 `mov r8, rdi` （`main` 的第一个传入参数）这里下断点并步入 `main` 函数就会发现：传入了两个地址和一个 “1”。
 
 | **指令**         | 对应 C 参数   | 里面存的到底是什么？                                         |
 | ---------------- | ------------- | ------------------------------------------------------------ |
@@ -922,7 +922,7 @@ int main()
 
 ---
 
-### L4 -- 反反汇编与花指令
+### L4 -- 反反汇编
 
 *运行时的程序永远是对的，但运行的是它运行的；而 IDA 只是一个自动化的工具，不是万能的。*
 
@@ -1485,13 +1485,41 @@ END
 
 ### L5 -- 动态 API 解析
 
-
+目标：让程序实际调用 `CreateProcessA`，但 EXE 的 Imports 和 Strings 窗口都不直接出现 `CreateProcessA`。
 
 ```cpp
 #include <Windows.h>
 #include <cstdio>
+#include <cstdint>
 
-typedef BOOL(WINAPI* BeepFunc)(DWORD, DWORD);
+typedef BOOL(WINAPI* CreateProcessFunc)(
+    LPCSTR,
+    LPSTR,
+    LPSECURITY_ATTRIBUTES,
+    LPSECURITY_ATTRIBUTES,
+    BOOL,
+    DWORD,
+    LPVOID,
+    LPCSTR,
+    LPSTARTUPINFOA,
+    LPPROCESS_INFORMATION
+);
+
+static void DecodeName(char* output)
+{
+    const unsigned char encoded[] = {
+        0x39, 0x35, 0x3E, 0x2F,
+        0x38, 0x39, 0x2D, 0x28,
+        0x39, 0x29, 0x29, 0x3B,
+        0x2E, 0x3B, 0x38, 0x3E,
+        0x3A, 0x3C, 0x20
+    };
+
+    for (unsigned int i = 0; i < sizeof(encoded); ++i)
+        output[i] = (char)(encoded[i] ^ 0x5A);
+
+    output[sizeof(encoded)] = '\0';
+}
 
 int main()
 {
@@ -1500,27 +1528,69 @@ int main()
     if (!module)
         return 0;
 
-    FARPROC address = GetProcAddress(module, "Beep");
+    char api_name[32] = {};
+    DecodeName(api_name);
+
+    FARPROC address = GetProcAddress(module, api_name);
 
     if (!address)
     {
-        printf("API resolution failed.\n");
+        printf("Resolution failed.\n");
         return 0;
     }
 
-    BeepFunc function = reinterpret_cast<BeepFunc>(address);
+    CreateProcessFunc create_process =
+        reinterpret_cast<CreateProcessFunc>(address);
 
-    printf("API resolved: %p\n", address);
+    STARTUPINFOA startup = {};
+    PROCESS_INFORMATION process = {};
 
-    BOOL result = function(750, 300);
+    startup.cb = sizeof(startup);
+
+    char command[] = "C:\\Windows\\System32\\calc.exe";
+
+    BOOL result = create_process(
+        nullptr,
+        command,
+        nullptr,
+        nullptr,
+        FALSE,
+        0,
+        nullptr,
+        nullptr,
+        &startup,
+        &process
+    );
 
     printf("Result: %d\n", result);
+
+    if (result)
+    {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
 
     return 0;
 }
 ```
 
-反反汇编与花指令先告一段落，所以暂时用不上汇编了，仅 cpp 生成就可以了。
+反反汇编先告一段落，所以暂时用不上汇编了，仅 cpp 生成就可以了。
+
+这次重点观察：
+
+- Imports 中是否存在 `CreateProcessA`？
+- Strings 中是否存在 `CreateProcessA`？
+- `DecodeName` 函数究竟生成了什么？
+- `GetProcAddress` 的第二个参数来自哪里？
+- 得到的函数地址最终如何被调用？
+
+x64dbg 动态分析时，断点设置在：
+
+| 位置                    | 观察目标                  |
+| ----------------------- | ------------------------- |
+| `DecodeName` 返回处     | 解密后的 API 名称         |
+| `GetProcAddress` 调用处 | RCX、RDX 参数及返回值 RAX |
+| 函数指针调用处          | 实际调用的目标地址        |
 
 *正在加载中......* 😀
 
