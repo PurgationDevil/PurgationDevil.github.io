@@ -1605,7 +1605,7 @@ x64dbg 动态分析时，断点设置在：
 
 ---
 
-### L6 -- 栈指针混淆
+### L6 -- 栈指针混淆 1
 
 前面或许都见过栈指针混淆，这次了系统地学它。
 
@@ -1678,33 +1678,27 @@ PUBLIC StackCheck
 StackCheck PROC
 
     push rbx
+    push rsi
     mov  rbx, rsp
-
-    sub  rsp, 20h
-
+    mov  rsi, rsp
+    sub  rsp, 40h
     mov  eax, ecx
     xor  eax, 12345678h
-
-    mov  rsp, rbx
+    lea  rsi, [rbx+0]
+    add  rsi, 10h
+    sub  rsi, 10h
+    mov  rsp, rsi
+    pop  rsi
     pop  rbx
-
     test eax, eax
     sete al
     movzx eax, al
-
     ret
 
 StackCheck ENDP
 
 END
 ```
-
-**分析任务：**
-
-- 在 IDA 中观察 `StackCheck` 的栈帧识别情况。
-- 在 x64dbg 中单步观察 `RSP` 的变化。
-- 找出哪条指令恢复了原来的栈位置。
-- 判断这段代码是否真的破坏了调用者的栈。
 
 *正在加载中......* 😀
 
