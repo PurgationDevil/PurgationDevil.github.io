@@ -202,6 +202,7 @@ function resumeOnInteraction() {
 // 错峰恢复：粒子先起、看板娘 300ms 后起，削平单次渲染高峰
 function doResume(immediate) {
     clearResumeTimers();
+    particlesPausedByIdle = false;
     particlesResumeTimer = setTimeout(function () {
         var el = document.getElementById('particles-js');
         if (el) el.style.visibility = '';
@@ -241,3 +242,50 @@ document.addEventListener('visibilitychange', function () {
         }
     }
 });
+
+/* ---------- 窗口失焦降载 ----------
+ * 浏览器窗口可见但用户切去其他软件（焦点不在本窗口）时，
+ * rAF 仍按全速运行，会和用户正在用的程序抢 CPU/GPU。
+ * 失焦时暂停看板娘绘制、粒子循环与一言轮询；重新聚焦时再恢复（不隐藏 canvas，避免闪屏）。
+ */
+window.addEventListener('blur', function () {
+    if (document.hidden) return;
+    if (window.hitokotoTimer) {
+        clearInterval(window.hitokotoTimer);
+        window.hitokotoTimer = null;
+    }
+    setParticlesRunning(false);
+    window.__live2dPaused = true;
+});
+
+window.addEventListener('focus', function () {
+    if (document.hidden) return;
+    particlesPausedByIdle = false;
+    if (window.hitokotoTimer) return; // 已在运行说明无需恢复
+    window.__live2dPaused = false;
+    setParticlesRunning(true);
+    startHitokotoTimer();
+});
+
+/* ---------- 阅读空闲降载 ----------
+ * 连续 20 秒没有任何鼠标/键盘/滚动操作时（纯阅读或离开屏幕），
+ * 冻结全屏粒子 canvas 的 60fps 重绘（保持当前画面静止显示，不隐藏），
+ * 一旦用户有任何交互立即恢复。把看板娘 30fps 之外剩余的主线程重绘开销降到接近 0。
+ */
+var particleIdleTimer = null;
+var particlesPausedByIdle = false;
+function wakeParticlesOnActivity() {
+    if (document.hidden || !particlesPausedByIdle) return;
+    particlesPausedByIdle = false;
+    if (!window.__live2dPaused) setParticlesRunning(true);
+}
+['mousemove', 'pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach(function (ev) {
+    document.addEventListener(ev, wakeParticlesOnActivity, { passive: true });
+});
+particleIdleTimer = setInterval(function () {
+    if (document.hidden || window.__live2dPaused || particlesPausedByIdle) return;
+    if (window.pJSDom && window.pJSDom.length) {
+        setParticlesRunning(false);
+        particlesPausedByIdle = true;
+    }
+}, 20000);

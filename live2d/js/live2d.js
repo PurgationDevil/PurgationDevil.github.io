@@ -1038,7 +1038,10 @@
             b || (b = !0,
                 function t() {
                     var i = window.requestAnimationFrame || window.mozRequestAnimationFrame || window.webkitRequestAnimationFrame || window.msRequestAnimationFrame;
-                    if (!window.__live2dPaused) {
+                    var nowMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+                    // 看板娘待机动作降至约 30fps 绘制，减少空转 CPU/GPU 占用
+                    if (!window.__live2dPaused && (!window.__live2dLastDraw || nowMs - window.__live2dLastDraw >= 30)) {
+                        window.__live2dLastDraw = nowMs;
                         _();
                         if (window.Live2D.captureFrame) {
                             window.Live2D.captureFrame = !1;
