@@ -176,6 +176,58 @@
   cursor: pointer;
 }
 
+/* 可折叠树形目录 */
+.toc-mobile-content ul {
+  list-style: none;
+  margin: 0;
+  padding-left: 0;
+}
+.toc-mobile-content li {
+  margin: 3px 0;
+}
+.toc-mobile-content .toc-sublist {
+  padding-left: 14px !important;
+  margin-top: 2px !important;
+}
+.toc-mobile-content li.collapsed > .toc-sublist {
+  display: none;
+}
+.toc-mobile-content .toc-item-row {
+  display: flex;
+  align-items: center;
+}
+.toc-mobile-content .toc-toggle,
+.toc-mobile-content .toc-toggle-space {
+  width: 20px;
+  flex: 0 0 20px;
+}
+.toc-mobile-content .toc-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  font-size: 13px;
+  color: #888;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+.toc-mobile-content .toc-toggle:hover {
+  color: #0085a1;
+}
+.toc-mobile-content li:not(.collapsed) > .toc-item-row > .toc-toggle {
+  transform: rotate(90deg);
+}
+.toc-mobile-content .toc-item-row > a.toc-h2,
+.toc-mobile-content .toc-item-row > a.toc-h3,
+.toc-mobile-content .toc-item-row > a.toc-h4,
+.toc-mobile-content .toc-item-row > a.toc-h5,
+.toc-mobile-content .toc-item-row > a.toc-h6 {
+  flex: 1;
+  margin: 0;
+  padding: 6px 8px !important;
+}
+
 
 
 /* 深色模式手机端目录 */
@@ -201,6 +253,14 @@
   
   .toc-mobile-close {
     color: #666;
+  }
+
+  .toc-mobile-content .toc-toggle {
+    color: #999;
+  }
+
+  .toc-mobile-content .toc-toggle:hover {
+    color: #00d4ff;
   }
 }
 </style>
@@ -254,51 +314,124 @@
       mobileBtn.classList.add('show');
     }
     
-    // 创建手机端目录列表
     var mobileTocList = document.getElementById('tocMobileList');
     if (!mobileTocList) return;
     mobileTocList.innerHTML = '';
-    
+
+    // 根据标题级别（h2~h6）构建树；跳级时挂到最近的上级下
+    var roots = [];
+    var stack = [];
+    var nodes = [];
     headers.forEach(function(header, index) {
       var id = 'toc-' + index;
       header.id = id;
-      
-      // 手机端目录项
-      var mobileLi = document.createElement('li');
-      var mobileA = document.createElement('a');
-      mobileA.href = '#' + id;
-      mobileA.textContent = header.textContent;
-      mobileA.className = 'toc-' + header.tagName.toLowerCase();
-      mobileA.addEventListener('click', function(e) {
-        e.preventDefault();
-        document.getElementById(id).scrollIntoView({ behavior: 'smooth', block: 'start' });
-        document.getElementById('tocMobilePanel').classList.remove('active');
-      });
-      mobileLi.appendChild(mobileA);
-      mobileTocList.appendChild(mobileLi);
+      var node = {
+        el: header,
+        id: id,
+        level: parseInt(header.tagName.charAt(1), 10),
+        text: header.textContent,
+        children: []
+      };
+      nodes.push(node);
+      while (stack.length && stack[stack.length - 1].level >= node.level) stack.pop();
+      if (stack.length) {
+        stack[stack.length - 1].children.push(node);
+      } else {
+        roots.push(node);
+      }
+      stack.push(node);
     });
-    
-    // 高亮当前章节
-    var tocLinks = document.querySelectorAll('.toc-mobile-content a');
-    window.addEventListener('scroll', function() {
+
+    var liById = {};
+    var linkById = {};
+
+    function appendItems(listNodes, parentUl) {
+      listNodes.forEach(function(node) {
+        var li = document.createElement('li');
+        li.className = 'toc-node';
+        li.setAttribute('data-toc-id', node.id);
+        liById[node.id] = li;
+
+        var row = document.createElement('div');
+        row.className = 'toc-item-row';
+
+        if (node.children.length > 0) {
+          li.classList.add('collapsed'); // 默认只展开一级标题，下级收起
+          var toggle = document.createElement('span');
+          toggle.className = 'toc-toggle';
+          toggle.textContent = '>';
+          toggle.setAttribute('role', 'button');
+          toggle.setAttribute('aria-label', '展开/收起');
+          toggle.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            li.classList.toggle('collapsed');
+          });
+          row.appendChild(toggle);
+        } else {
+          var space = document.createElement('span');
+          space.className = 'toc-toggle-space';
+          row.appendChild(space);
+        }
+
+        var a = document.createElement('a');
+        a.href = '#' + node.id;
+        a.textContent = node.text;
+        a.className = 'toc-' + node.el.tagName.toLowerCase();
+        a.addEventListener('click', function(e) {
+          e.preventDefault();
+          node.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.getElementById('tocMobilePanel').classList.remove('active');
+        });
+        linkById[node.id] = a;
+        row.appendChild(a);
+        li.appendChild(row);
+
+        if (node.children.length > 0) {
+          var subUl = document.createElement('ul');
+          subUl.className = 'toc-sublist';
+          appendItems(node.children, subUl);
+          li.appendChild(subUl);
+        }
+        parentUl.appendChild(li);
+      });
+    }
+
+    appendItems(roots, mobileTocList);
+
+    // 高亮当前章节 + 自动展开当前章节所在的父级分支（不自动收起其他分支）
+    var lastActiveId = null;
+    function updateActive() {
       var scrollPos = window.scrollY + 100;
       var currentId = null;
-      
-      headers.forEach(function(header) {
-        var offsetTop = header.offsetTop;
+
+      nodes.forEach(function(node) {
+        var offsetTop = node.el.getBoundingClientRect().top + window.scrollY;
         if (offsetTop <= scrollPos) {
-          currentId = header.id;
+          currentId = node.id;
         }
       });
-      
-      tocLinks.forEach(function(link) {
-        link.classList.remove('active');
-        var href = link.getAttribute('href').substring(1);
-        if (href === currentId) {
-          link.classList.add('active');
-        }
+
+      if (currentId === lastActiveId) return;
+      lastActiveId = currentId;
+
+      Object.keys(linkById).forEach(function(k) {
+        linkById[k].classList.toggle('active', k === currentId);
       });
-    });
+
+      var curLi = currentId ? liById[currentId] : null;
+      var parentUl = curLi ? curLi.parentElement : null;
+      while (parentUl && parentUl !== mobileTocList) {
+        var parentLi = parentUl.parentElement;
+        if (parentLi && parentLi.classList.contains('toc-node')) {
+          parentLi.classList.remove('collapsed');
+        }
+        parentUl = parentLi ? parentLi.parentElement : null;
+      }
+    }
+
+    window.addEventListener('scroll', updateActive, { passive: true });
+    updateActive();
   }
   
   // 手机端目录按钮事件
