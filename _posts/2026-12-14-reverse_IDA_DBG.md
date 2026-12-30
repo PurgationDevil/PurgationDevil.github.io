@@ -2,7 +2,7 @@
 layout: post
 title: "逆向 -- IDA 与 DBG"
 toc: true
-date: 2026-12-25
+date: 2026-12-30
 categories: 分类名称
 tags: [逆向工程]
 ---
@@ -1485,7 +1485,7 @@ END
 
 ### L5 -- 动态 API 解析
 
-目标：让程序实际调用 `CreateProcessA`，但 EXE 的 Imports 和 Strings 窗口都不直接出现 `CreateProcessA`。
+*在陌生人面前，所有人都会伪装自己；只有在最亲的人面前，才会露出自己最真实的一面。*
 
 ```cpp
 #include <Windows.h>
@@ -1508,12 +1508,9 @@ typedef BOOL(WINAPI* CreateProcessFunc)(
 static void DecodeName(char* output)
 {
     const unsigned char encoded[] = {
-        0x39, 0x35, 0x3E, 0x2F,
-        0x38, 0x39, 0x2D, 0x28,
-        0x39, 0x29, 0x29, 0x3B,
-        0x2E, 0x3B, 0x38, 0x3E,
-        0x3A, 0x3C, 0x20
-    };
+    0x19, 0x28, 0x3F, 0x3B, 0x2E, 0x3F, 0x0A, 0x28,
+    0x35, 0x39, 0x3F, 0x29, 0x29, 0x1B
+};
 
     for (unsigned int i = 0; i < sizeof(encoded); ++i)
         output[i] = (char)(encoded[i] ^ 0x5A);
@@ -1591,6 +1588,123 @@ x64dbg 动态分析时，断点设置在：
 | `DecodeName` 返回处     | 解密后的 API 名称         |
 | `GetProcAddress` 调用处 | RCX、RDX 参数及返回值 RAX |
 | 函数指针调用处          | 实际调用的目标地址        |
+
+由于 x64dbg 出现了一点问题，所以我暂时用 ida 的内置调试器调试。
+
+![屏幕截图 2026-12-30 132501](./../img/posts/ida_dbg/屏幕截图 2026-12-30 132501.png)
+
+有些恶意软件在静态工具（IDA）里看，**导入表（Imports）里没有、字符串（Strings）里也没有**，但一运行起来就能偷偷启动别的程序。比如目前在分析的程序：明明没有明文调用程序，却调用了计算器（calc.exe）。
+
+- **先计算（解密字符串）`DecodeName`**
+- **再调用查找（拿模块 + 查地址）`GetModuleHandleA("kernel32.dll")`**
+- **最后调用这个位置（间接调用）`call  [rsp+186h+create_process]`**
+
+所以静态分析看不到真实 API 名称和直接调用关系，动态调试时仍然可以解析出函数地址，再通过函数指针执行它。
+
+另外，Imports 里没有 `CreateProcessA`，不代表程序没有使用它；这正是动态解析值得分析的地方。😎
+
+---
+
+### L6 -- 栈指针混淆
+
+前面或许都见过栈指针混淆，这次了系统地学它。
+
+**先认识一个关键问题**
+
+Windows x64 下，`RSP` 是栈指针，正常函数通常会按照一定规则调整它：
+
+```asm
+push rbp
+mov  rbp, rsp
+sub  rsp, 40h
+
+; 函数主体
+
+add  rsp, 40h
+pop  rbp
+ret
+```
+
+IDA 可以根据这些指令推断栈帧，识别局部变量、参数和返回地址。
+
+但如果程序故意这样做：
+
+```asm
+mov rax, rsp
+xor rax, 13579BDFh
+sub rsp, 20h
+xor rax, 13579BDFh
+mov rsp, rax
+```
+
+就会让静态分析变得麻烦。这里的关键是：**RSP 的变化不再符合常规函数栈帧模式。**
+
+**本次实验：**一个独立 ASM 样本观察，不掺杂反调试、间接跳转和其他花指令。
+
+在 VS2022 中建立 `main.cpp` 和 `stack_obfuscation.asm`。
+
+```cpp
+#include <Windows.h>
+#include <cstdio>
+#include <cstdint>
+
+extern "C" int StackCheck(uint32_t input);
+
+int main()
+{
+    uint32_t input = 0;
+
+    printf("Input number: ");
+
+    if (scanf_s("%u", &input) != 1)
+        return 0;
+
+    int result = StackCheck(input);
+
+    if (result)
+        printf("Check passed.\n");
+    else
+        printf("Check failed.\n");
+
+    return 0;
+}
+```
+
+```asm
+.code
+
+PUBLIC StackCheck
+
+StackCheck PROC
+
+    push rbx
+    mov  rbx, rsp
+
+    sub  rsp, 20h
+
+    mov  eax, ecx
+    xor  eax, 12345678h
+
+    mov  rsp, rbx
+    pop  rbx
+
+    test eax, eax
+    sete al
+    movzx eax, al
+
+    ret
+
+StackCheck ENDP
+
+END
+```
+
+**分析任务：**
+
+- 在 IDA 中观察 `StackCheck` 的栈帧识别情况。
+- 在 x64dbg 中单步观察 `RSP` 的变化。
+- 找出哪条指令恢复了原来的栈位置。
+- 判断这段代码是否真的破坏了调用者的栈。
 
 *正在加载中......* 😀
 
