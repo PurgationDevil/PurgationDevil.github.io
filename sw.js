@@ -11,7 +11,7 @@
 // A namespace can prevent potential name conflicts and mis-deletion.
 const CACHE_NAMESPACE = 'main-'
 
-const CACHE = CACHE_NAMESPACE + 'precache-then-runtime';
+const CACHE = CACHE_NAMESPACE + 'precache-then-runtime-v2';
 const PRECACHE_LIST = [
   "./",
   "./offline.html",
@@ -19,15 +19,10 @@ const PRECACHE_LIST = [
   "./js/bootstrap.min.js",
   "./js/hux-blog.min.js",
   "./js/snackbar.js",
-  "./img/icon_wechat.png",
-  "./img/avatar-hux.jpg",
   "./img/home-bg.jpg",
   "./img/404-bg.jpg",
   "./css/hux-blog.min.css",
   "./css/bootstrap.min.css"
-  // "//cdnjs.cloudflare.com/ajax/libs/font-awesome/4.6.3/css/font-awesome.min.css",
-  // "//cdnjs.cloudflare.com/ajax/libs/font-awesome/4.6.3/fonts/fontawesome-webfont.woff2?v=4.6.3",
-  // "//cdnjs.cloudflare.com/ajax/libs/fastclick/1.0.6/fastclick.min.js"
 ]
 const HOSTNAME_WHITELIST = [
   self.location.hostname,
@@ -35,7 +30,10 @@ const HOSTNAME_WHITELIST = [
   "yanshuo.io",
   "cdnjs.cloudflare.com"
 ]
-const DEPRECATED_CACHES = ['precache-v1', 'runtime', 'main-precache-v1', 'main-runtime']
+const DEPRECATED_CACHES = [
+  'precache-v1', 'runtime', 'main-precache-v1', 'main-runtime',
+  CACHE_NAMESPACE + 'precache-then-runtime'
+]
 
 
 // The Util Function to hack URLs of intercepted requests
@@ -103,8 +101,8 @@ self.addEventListener('install', e => {
   e.waitUntil(
     caches.open(CACHE).then(cache => {
       return cache.addAll(PRECACHE_LIST)
-        .then(self.skipWaiting())
-        .catch(err => console.log(err))
+        .catch(err => console.log('precache failed:', err))
+        .then(() => self.skipWaiting())
     })
   )
 });
@@ -176,44 +174,49 @@ function withTimeout(promise, ms) {
 }
 
 self.addEventListener('fetch', event => {
-  // logs for debugging
-  //console.log(`fetch ${event.request.url}`)
-  //console.log(` - type: ${event.request.type}; destination: ${event.request.destination}`)
-  //console.log(` - mode: ${event.request.mode}, accept: ${event.request.headers.get('accept')}`)
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  if (HOSTNAME_WHITELIST.indexOf(new URL(req.url).hostname) === -1) return;
 
-  // Skip some of cross-origin requests, like those for Google Analytics.
-  if (HOSTNAME_WHITELIST.indexOf(new URL(event.request.url).hostname) > -1) {
-
-    // Redirect in SW manually fixed github pages 404s on repo?blah
-    if (shouldRedirect(event.request)) {
-      event.respondWith(Response.redirect(getRedirectUrl(event.request)))
-      return;
-    }
-
-    // Cache-only Startgies for ys.static resources
-    if (event.request.url.indexOf('ys.static') > -1){
-      event.respondWith(fetchHelper.cacheFirst(event.request.url))
-      return;
-    }
-
-    // Network-first: 联网时优先返回最新内容（无需"检测更新→提示刷新"流程）；
-    // 请求失败或超时(WEAK_NET_TIMEOUT)才回落缓存，弱网(如火车上)不会长时间白屏等待。
-    // 缓存在后台静默更新，下次断网时用的就是最新版本。
-    const cached = caches.match(event.request);
-    const fetched = fetch(getCacheBustingUrl(event.request), { cache: "no-store" });
-
-    event.respondWith(
-      withTimeout(fetched, WEAK_NET_TIMEOUT)
-        .catch(_ => cached)
-        .then(resp => resp || cached)
-        .catch(_ => caches.match('offline.html'))
-    );
-
-    // 缓存静默更新（仅写入成功响应），供下次断网兜底使用
-    event.waitUntil(
-      Promise.all([fetched, caches.open(CACHE)])
-        .then(([response, cache]) => response.ok && cache.put(event.request, response.clone()))
-        .catch(_ => {/* eat any errors */ })
-    );
+  if (shouldRedirect(req)) {
+    event.respondWith(Response.redirect(getRedirectUrl(req)));
+    return;
   }
+
+  if (req.url.indexOf('ys.static') > -1) {
+    event.respondWith(fetchHelper.cacheFirst(req.url));
+    return;
+  }
+
+  // HTML 页面导航：网络优先但尊重浏览器 HTTP 缓存（不再 cache-bust / no-store），
+  // 网络慢或超时时回退到 SW 缓存 / 离线页。
+  if (isNavigationReq(req)) {
+    event.respondWith(
+      withTimeout(fetch(req), WEAK_NET_TIMEOUT)
+        .then(resp => {
+          if (resp && resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE).then(c => c.put(req, copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(req).then(c => c || caches.match('./offline.html')))
+    );
+    return;
+  }
+
+  // 静态资源（JS/CSS/图片等）：stale-while-revalidate。
+  // 有 SW 缓存立即返回（毫秒级），后台静默更新；无缓存时直接请求网络（走浏览器 HTTP 缓存）。
+  event.respondWith(
+    caches.match(req).then(cached => {
+      const networkFetch = fetch(req).then(resp => {
+        if (resp && resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE).then(c => c.put(req, copy));
+        }
+        return resp;
+      });
+      return cached || networkFetch;
+    })
+  );
 });
