@@ -305,7 +305,15 @@
     var article = document.querySelector('.post-container');
     if (!article) return;
     
-    var headers = article.querySelectorAll('h2, h3, h4, h5, h6');
+    var allHeaders = article.querySelectorAll('h2, h3, h4, h5, h6');
+    // 评论区标题不进入正文标题树，后面单独作为顶级条目追加
+    var commentSection = document.getElementById('comment-section');
+    var headers = [];
+    for (var hi = 0; hi < allHeaders.length; hi++) {
+      var h = allHeaders[hi];
+      if (commentSection && (h === commentSection || (h.closest && h.closest('#comment-section')) || h.parentElement === commentSection)) continue;
+      headers.push(h);
+    }
     if (headers.length === 0) return;
     
     // 显示目录按钮（只有文章页面才显示）
@@ -342,10 +350,23 @@
       stack.push(node);
     });
 
+    // 「💬 评论」作为目录末尾的独立顶级条目
+    if (commentSection) {
+      var commentNode = {
+        el: commentSection,
+        id: commentSection.id,
+        level: 2,
+        text: '💬 评论',
+        children: []
+      };
+      roots.push(commentNode);
+      nodes.push(commentNode);
+    }
+
     var liById = {};
     var linkById = {};
 
-    function appendItems(listNodes, parentUl) {
+    function appendItems(listNodes, parentUl, depth) {
       listNodes.forEach(function(node) {
         var li = document.createElement('li');
         li.className = 'toc-node';
@@ -356,7 +377,7 @@
         row.className = 'toc-item-row';
 
         if (node.children.length > 0) {
-          li.classList.add('collapsed'); // 默认只展开一级标题，下级收起
+          if (depth >= 1) li.classList.add('collapsed'); // 默认展开 h2、h3，h4 及更深收起
           var toggle = document.createElement('span');
           toggle.className = 'toc-toggle';
           toggle.textContent = '>';
@@ -377,7 +398,7 @@
         var a = document.createElement('a');
         a.href = '#' + node.id;
         a.textContent = node.text;
-        a.className = 'toc-' + node.el.tagName.toLowerCase();
+        a.className = 'toc-h' + node.level;
         a.addEventListener('click', function(e) {
           e.preventDefault();
           node.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -390,14 +411,14 @@
         if (node.children.length > 0) {
           var subUl = document.createElement('ul');
           subUl.className = 'toc-sublist';
-          appendItems(node.children, subUl);
+          appendItems(node.children, subUl, depth + 1);
           li.appendChild(subUl);
         }
         parentUl.appendChild(li);
       });
     }
 
-    appendItems(roots, mobileTocList);
+    appendItems(roots, mobileTocList, 0);
 
     // 高亮当前章节 + 自动展开当前章节所在的父级分支（不自动收起其他分支）
     var lastActiveId = null;
