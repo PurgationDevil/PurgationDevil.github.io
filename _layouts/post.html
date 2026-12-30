@@ -1,10 +1,12 @@
 ---
 layout: default
 ---
-<!-- Mermaid 支持 -->
-<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3/dist/svg-pan-zoom.min.js"></script>
-<script src="/js/mermaid-init.js"></script>
+<!-- Mermaid 支持：仅含 mermaid 代码块的文章加载，且 defer 不阻塞解析 -->
+{% if page.content contains 'language-mermaid' %}
+<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3/dist/svg-pan-zoom.min.js"></script>
+<script defer src="/js/mermaid-init.js"></script>
+{% endif %}
 
 <!-- 图片放大 + 懒加载 + 代码复制 -->
 <script defer src="/js/post-enhance.js"></script>
